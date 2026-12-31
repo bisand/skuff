@@ -223,3 +223,232 @@ fn the_number_keys_sort_and_the_title_shows_it() {
     hand.key(KeyCode::Digit2, Modifiers::CTRL);
     assert_eq!(sorted(&hand), Some((1, SortOrder::Descending)));
 }
+
+// — doing things to files —
+
+impl Hand {
+    /// Until every job is done, or one of them asks something.
+    fn work(&mut self) {
+        for _ in 0..1000 {
+            self.app.update(&[], self.now);
+            if !self.app.is_working() || self.app.dialog.is_some() {
+                self.settle();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("a job was never done");
+    }
+
+    fn type_in(&mut self, text: &str) {
+        let typed: Vec<_> = text.chars().map(|ch| InputEvent::Text { ch }).collect();
+        self.give(&typed);
+    }
+
+    fn status(&self) -> &str {
+        let label: &Label = self.app.ui.widget(self.app.status).unwrap();
+        label.text()
+    }
+
+    fn marked(&mut self) -> Vec<String> {
+        let active = self.app.active;
+        let tab = self.app.panes[active].tab();
+        let rows = tab.marked.iter().filter_map(|&r| tab.entry(r));
+        rows.map(|e| e.label.clone()).collect()
+    }
+}
+
+const NONE: Modifiers = Modifiers::NONE;
+
+#[test]
+fn a_new_folder_and_a_rename_are_typed_chosen_and_undone() {
+    let scratch = Scratch::new("naming");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::N, Modifiers::CTRL.set(Modifiers::SHIFT, true));
+    hand.type_in("a/b");
+    hand.key(KeyCode::Enter, NONE);
+    assert!(hand.app.dialog.is_some(), "that is no name");
+    // The name offered was all selected, so typing took its place.
+    for _ in 0..2 {
+        hand.key(KeyCode::Backspace, NONE);
+    }
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    assert_eq!(hand.rows(), ["a/", "one/", "two/", "note.txt"]);
+    assert_eq!(hand.marked(), ["a"]);
+
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::F2, NONE);
+    hand.type_in("letter");
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    assert_eq!(hand.marked(), ["letter.txt"], "the ending is kept");
+
+    for _ in 0..2 {
+        hand.key(KeyCode::Z, Modifiers::CTRL);
+        hand.work();
+    }
+    assert_eq!(hand.rows(), ["one/", "two/", "note.txt"]);
+    // And Escape is a way out of asking.
+    hand.key(KeyCode::F2, NONE);
+    hand.type_in("gone");
+    hand.key(KeyCode::Escape, NONE);
+    assert!(hand.app.dialog.is_none() && !hand.app.is_working());
+}
+
+#[test]
+fn several_are_cut_pasted_and_asked_about_once() {
+    let scratch = Scratch::new("paste");
+    std::fs::write(scratch.0.join("two/note.txt"), "other").unwrap();
+    std::fs::create_dir(scratch.0.join("two/one")).unwrap();
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    // All but `two`, where they are going.
+    hand.key(KeyCode::Home, Modifiers::CTRL);
+    hand.key(KeyCode::ArrowDown, Modifiers::CTRL);
+    hand.key(KeyCode::Space, Modifiers::CTRL);
+    assert_eq!(hand.marked(), ["one", "note.txt"]);
+    assert!(hand.status().contains("2 selected"), "{}", hand.status());
+    hand.key(KeyCode::X, Modifiers::CTRL);
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.dir(), scratch.0.join("two"));
+    hand.key(KeyCode::V, Modifiers::CTRL);
+    hand.work();
+    // First about the folder, whose third button puts them together.
+    assert!(hand.app.dialog.is_some());
+    hand.key(KeyCode::Tab, NONE);
+    hand.key(KeyCode::Tab, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    // Then about the file: with nothing moved to, Enter skips it.
+    assert!(hand.app.dialog.is_some());
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    assert!(!hand.app.is_working());
+    assert_eq!(hand.rows(), ["one/", "note.txt"]);
+    assert!(scratch.0.join("two/one/deep").is_dir());
+    assert!(!scratch.0.join("one").exists());
+    let text = |path: &str| std::fs::read_to_string(scratch.0.join(path)).unwrap();
+    assert_eq!(
+        (text("note.txt"), text("two/note.txt")),
+        ("hello".into(), "other".into())
+    );
+}
+
+#[test]
+fn the_trash_gives_back_and_deleting_asks_first() {
+    let scratch = Scratch::new("throw");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::ArrowDown, NONE);
+    hand.key(KeyCode::Delete, NONE);
+    hand.work();
+    assert_eq!(hand.rows(), ["one/", "note.txt"]);
+    assert_eq!(hand.marked(), ["note.txt"], "where the hand was");
+    hand.key(KeyCode::Z, Modifiers::CTRL);
+    hand.work();
+    assert_eq!(hand.marked(), ["two"]);
+
+    // Enter alone does no harm.
+    hand.key(KeyCode::Delete, Modifiers::SHIFT);
+    hand.key(KeyCode::Enter, NONE);
+    assert!(hand.app.dialog.is_none() && !hand.app.is_working());
+    hand.key(KeyCode::Delete, Modifiers::SHIFT);
+    hand.key(KeyCode::Tab, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    assert_eq!(hand.rows(), ["one/", "note.txt"]);
+}
+
+#[test]
+fn in_a_field_the_keys_are_the_field_s() {
+    let scratch = Scratch::new("field");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::F, Modifiers::CTRL);
+    for (code, held) in [
+        (KeyCode::Delete, NONE),
+        (KeyCode::Delete, Modifiers::SHIFT),
+        (KeyCode::X, Modifiers::CTRL),
+        (KeyCode::Backspace, Modifiers::CTRL),
+    ] {
+        hand.key(code, held);
+        assert!(hand.app.dialog.is_none() && !hand.app.is_working());
+        assert!(hand.app.clip.is_none());
+    }
+    assert_eq!(hand.rows().len(), 3);
+}
+
+#[test]
+fn the_other_pane_and_the_menu_reach_the_same_things() {
+    let scratch = Scratch::new("menu");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::F3, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    hand.key(KeyCode::F6, NONE);
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::F5, Modifiers::SHIFT);
+    hand.work();
+    assert!(scratch.0.join("one/note.txt").is_file());
+
+    // The secondary button on the first row, and the menu's last but one.
+    let table = hand.app.ui.bounds(hand.app.panes[0].nodes.table).unwrap();
+    let secondary = |y| {
+        [ElementState::Down, ElementState::Up].map(|state| InputEvent::PointerButton {
+            button: PointerButton::Right,
+            state,
+            position: Point::new(table.x + 20, table.y + y),
+            modifiers: NONE,
+        })
+    };
+    hand.give(&secondary(28 + 5));
+    assert_eq!(hand.marked(), ["one"]);
+    assert!(hand.app.ui.popup_open());
+    hand.key(KeyCode::ArrowUp, NONE);
+    hand.key(KeyCode::ArrowUp, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    assert!(!hand.app.ui.popup_open());
+    let asked = hand.app.dialog.is_some();
+    hand.key(KeyCode::Escape, NONE);
+    assert!(asked, "for the name of a new folder");
+    // Below the rows it is about the folder, and nothing is chosen.
+    hand.give(&secondary(300));
+    assert_eq!(hand.marked(), [""; 0]);
+    hand.key(KeyCode::Escape, NONE);
+    hand.key(KeyCode::Delete, NONE);
+    assert!(!hand.app.is_working());
+}
+
+#[test]
+fn quitting_in_the_middle_asks_and_leaves_nothing_half_done() {
+    let scratch = Scratch::new("quit");
+    let big = std::fs::File::create(scratch.0.join("note.txt")).unwrap();
+    big.set_len(20 << 30).unwrap();
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::C, Modifiers::CTRL);
+    hand.key(KeyCode::V, Modifiers::CTRL);
+    assert!(!hand.app.may_quit());
+    // Drawn small while a dialog is up, which is where arithmetic goes wrong.
+    let size = Size::new(1, 1);
+    hand.app.update(
+        &[InputEvent::SurfaceResized {
+            size,
+            scale_factor: 2.0,
+        }],
+        hand.now,
+    );
+    hand.key(KeyCode::Escape, NONE);
+    assert!(!hand.app.quit && hand.app.is_working());
+    let size = Size::new(800, 600);
+    hand.app.update(
+        &[InputEvent::SurfaceResized {
+            size,
+            scale_factor: 1.0,
+        }],
+        hand.now,
+    );
+    hand.key(KeyCode::Q, Modifiers::CTRL);
+    hand.key(KeyCode::Tab, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    assert!(hand.app.quit);
+    assert!(!scratch.0.join("note 2.txt").exists());
+}

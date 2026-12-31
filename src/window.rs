@@ -64,6 +64,14 @@ impl DeniseApp for Window {
         self.app.quit
     }
 
+    fn close_requested(&mut self) -> bool {
+        self.app.may_quit()
+    }
+
+    fn exiting(&mut self) {
+        self.app.stop_jobs();
+    }
+
     fn title(&self) -> Option<&str> {
         Some(self.app.title())
     }

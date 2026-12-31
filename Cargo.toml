@@ -27,13 +27,17 @@ denise-winit = { version = "0.33.1", optional = true }
 # Not used here: alpymist-theme needs `display` and does not ask for it itself.
 toml = { version = "1", default-features = false, features = ["display"] }
 
+[target.'cfg(unix)'.dependencies]
+# Renaming without replacing what is already there, and whose trash is whose.
+rustix = { version = "1", features = ["fs", "process"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 denise-drm = { version = "0.33.1", optional = true }
 denise-evdev = { version = "0.33.1", optional = true }
 denise-fbdev = { version = "0.33.1", optional = true }
 signal-hook = { version = "0.4", default-features = false, optional = true }
 
-# Table::on_header, Table::set_sorted and InputBackend::wait, until a DeniseUI
+# Table::on_header, set_sorted and multi_select, and InputBackend::wait, until a DeniseUI
 # release has them; then this section goes and the versions above move.
 [patch.crates-io]
 denise = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }

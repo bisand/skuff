@@ -7,8 +7,10 @@ mod app;
 #[cfg(all(feature = "console", target_os = "linux"))]
 mod console;
 mod folder;
+mod ops;
 mod places;
 mod tab;
+mod trash;
 #[cfg(all(feature = "window", not(all(feature = "console", target_os = "linux"))))]
 mod window;
 
@@ -29,7 +31,7 @@ compile_error!("nothing to draw on: build with the `window` feature, or on Linux
 const USAGE: &str = "\
 usage: skuff [FOLDER]
 
-Looks at FOLDER, or the home folder. It changes nothing.
+Shows FOLDER, or the home folder.
 
   Enter, double-click   open a folder
   Backspace, Alt+Up     the folder above
@@ -42,6 +44,13 @@ Looks at FOLDER, or the home folder. It changes nothing.
   Ctrl+H                show hidden files
   F5                    read the folder again
   Ctrl+Q                quit
+
+  Shift, Ctrl           with a click or an arrow: choose several; Ctrl+A all
+  Ctrl+C, X, V          copy, cut, paste
+  Shift+F5, Shift+F6    copy or move to the other pane
+  F2, Ctrl+Shift+N      rename, new folder
+  Delete                to the trash; with Shift, for good, after asking
+  Ctrl+Z                take back the last thing done
 
   --snapshot FILE.ppm   draw one picture of it and leave";
 

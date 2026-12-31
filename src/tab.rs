@@ -1,5 +1,6 @@
 //! One place being looked at, and the way there.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ enum Move {
 struct Loading {
     dir: PathBuf,
     by: Move,
-    answer: Receiver<io::Result<Vec<Entry>>>,
+    answer: Receiver<io::Result<(PathBuf, Vec<Entry>)>>,
 }
 
 pub struct Tab {
@@ -35,6 +36,10 @@ pub struct Tab {
     pub view: View,
     /// The row chosen, among those shown.
     pub selected: Option<usize>,
+    /// The rows marked, which is what is done something to.
+    pub marked: Vec<usize>,
+    /// Names to mark once the folder has been read again.
+    wanted: Vec<OsString>,
     /// The first row on screen.
     pub scroll: usize,
     pub error: Option<String>,
@@ -51,6 +56,8 @@ impl Tab {
             shown: Vec::new(),
             view: View::default(),
             selected: None,
+            marked: Vec::new(),
+            wanted: Vec::new(),
             scroll: 0,
             error: None,
             back: Vec::new(),
@@ -94,6 +101,15 @@ impl Tab {
         self.load(self.dir.clone(), Move::Again);
     }
 
+    /// Reads the folder again after something has been done in it, and marks
+    /// these names if they are there. On its way elsewhere, it is left to go.
+    pub fn refresh(&mut self, names: Vec<OsString>) {
+        if self.loading.as_ref().is_none_or(|l| l.by == Move::Again) {
+            self.wanted = names;
+            self.again();
+        }
+    }
+
     pub fn up(&mut self) {
         if let Some(parent) = self.dir.parent() {
             self.load(parent.to_path_buf(), Move::To);
@@ -120,7 +136,7 @@ impl Tab {
         let from = dir.clone();
         std::thread::spawn(move || {
             // Nobody there to tell is a tab that has moved on.
-            if send.send(folder::read(&from)).is_ok()
+            if send.send(read(from, by)).is_ok()
                 && let Some(wake) = WAKE.get()
             {
                 wake();
@@ -144,7 +160,7 @@ impl Tab {
             return false;
         };
         match answer {
-            Ok(entries) => self.arrive(dir, by, entries),
+            Ok((dir, entries)) => self.arrive(dir, by, entries),
             // Still where it was: there is nothing to show of the other place.
             Err(e) => {
                 let dir = folder::printable(&dir.to_string_lossy());
@@ -158,8 +174,9 @@ impl Tab {
         // The same row after reading the folder again, and after going up the
         // folder that was come out of.
         let keep = match by {
-            Move::Again => self.selected_entry().map(|e| e.name.clone()),
-            _ => child_towards(&dir, &self.dir),
+            Move::Again if self.wanted.is_empty() => self.kept(),
+            Move::Again => std::mem::take(&mut self.wanted),
+            _ => child_towards(&dir, &self.dir).into_iter().collect(),
         };
         let left = std::mem::replace(&mut self.dir, dir);
         match by {
@@ -180,6 +197,8 @@ impl Tab {
         if by != Move::Again {
             self.view.filter.clear();
             self.scroll = 0;
+            self.selected = None;
+            self.wanted.clear();
         }
         self.entries = entries;
         self.arrange(keep);
@@ -187,21 +206,48 @@ impl Tab {
 
     /// Changes what is shown and how, keeping the row chosen if it still is.
     pub fn review(&mut self, change: impl FnOnce(&mut View)) {
-        let keep = self.selected_entry().map(|e| e.name.clone());
+        let keep = self.kept();
         change(&mut self.view);
         self.arrange(keep);
     }
 
-    fn arrange(&mut self, keep: Option<OsString>) {
+    /// The names marked, with the current row's first.
+    fn kept(&self) -> Vec<OsString> {
+        let rows = self.selected.iter().filter(|row| self.marked.contains(row));
+        let rows = rows.chain(&self.marked);
+        rows.filter_map(|&row| Some(self.entry(row)?.name.clone()))
+            .collect()
+    }
+
+    /// Orders the entries, and marks those named `keep` if they are shown.
+    fn arrange(&mut self, keep: Vec<OsString>) {
         self.shown = self.view.arrange(&self.entries);
-        self.selected = keep
-            .and_then(|name| {
-                self.shown
-                    .iter()
-                    .position(|&i| self.entries[i].name == name)
-            })
-            // Something for the arrow keys to start from.
-            .or_else(|| (!self.shown.is_empty()).then_some(0));
+        let first = keep.first().cloned();
+        let keep: HashSet<OsString> = keep.into_iter().collect();
+        let name = |row: usize| &self.entries[self.shown[row]].name;
+        let rows = 0..self.shown.len();
+        self.marked = rows.filter(|&row| keep.contains(name(row))).collect();
+        self.selected = self
+            .marked
+            .iter()
+            .copied()
+            .find(|&row| Some(name(row)) == first.as_ref())
+            .or(self.marked.first().copied())
+            // Something for the arrow keys to start from: where they were, if
+            // what was there is gone.
+            .or_else(|| {
+                let last = self.shown.len().checked_sub(1)?;
+                Some(self.selected.unwrap_or(0).min(last))
+            });
+        if self.marked.is_empty() {
+            self.marked.extend(self.selected);
+        }
+    }
+
+    /// What is marked, as paths.
+    pub fn chosen(&self) -> Vec<PathBuf> {
+        let entries = self.marked.iter().filter_map(|&row| self.entry(row));
+        entries.map(|e| self.dir.join(&e.name)).collect()
     }
 
     pub fn entry(&self, row: usize) -> Option<&Entry> {
@@ -210,6 +256,22 @@ impl Tab {
 
     pub fn selected_entry(&self) -> Option<&Entry> {
         self.entry(self.selected?)
+    }
+}
+
+/// Reads `dir`, or, for a folder that was being looked at and has gone, the
+/// nearest one above it that has not.
+fn read(mut dir: PathBuf, by: Move) -> io::Result<(PathBuf, Vec<Entry>)> {
+    loop {
+        match folder::read(&dir) {
+            Ok(entries) => return Ok((dir, entries)),
+            Err(e) if by == Move::Again && e.kind() == io::ErrorKind::NotFound => {
+                if !dir.pop() {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
     }
 }
 
@@ -308,7 +370,7 @@ pub mod tests {
         let scratch = Scratch::new("keep");
         let mut tab = Tab::new(scratch.0.clone());
         settle(&mut tab);
-        tab.selected = Some(1);
+        (tab.selected, tab.marked) = (Some(1), vec![1]);
         assert_eq!(chosen(&tab), "two");
         tab.review(|view| view.filter = "t".into());
         assert_eq!(chosen(&tab), "two");

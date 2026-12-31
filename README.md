@@ -4,10 +4,14 @@ A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
 macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 *Skuff* is Norwegian for a drawer.
 
-**It only looks, for now.** It cannot open, copy, move, rename or delete a file.
+**It is young.** It copies, moves, renames and throws away, but does not open files yet.
 
 - Tabs, and two panes side by side (<kbd>F3</kbd>)
 - Type to filter; sort by name, size or date
+- Copy, move, rename, new folder, trash and undo, by key or by the menu on the
+  secondary button; copying goes on while you do something else
+- Nothing is written over: a name that is taken is asked about, and what is
+  replaced goes to the trash
 - Folders are read in the background, so a dead network share does not freeze it
 - Everything works from the keyboard: `skuff --help` lists the keys
 - Wears [Alpymist](https://alpymist.org)'s theme, from `~/.config/alpymist/theme.toml`
@@ -29,9 +33,16 @@ That is one static file. While it runs, another console cannot be switched to.
 An account in `input` can read every key typed on the machine, so think before
 adding one.
 
+## What it does not do
+
+- The trash is the one other file browsers use on Linux. On macOS only for the
+  start-up disk, and without Finder's *Put Back*; on Windows not at all yet
+- Copies keep permissions and times, but not extended attributes
+- Deleting with <kbd>Shift</kbd> cannot be undone, and there is no redo
+
 ## What comes next
 
-1. File operations: copy and move with progress and conflicts, rename, trash, undo
+1. Icons, a better layout, and a grid beside the list
 2. The desktop: opening files, drives, the file clipboard, dragging
 3. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
 
@@ -41,8 +52,11 @@ adding one.
 |---|---|
 | `src/folder.rs` | Reading a folder, sorting, filtering |
 | `src/tab.rs` | One tab: its history and its background reading |
+| `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
+| `src/trash.rs` | The trash |
 | `src/places.rs` | The side bar |
 | `src/app.rs` | The browser; it does not know what it is drawn on |
+| `src/app/files.rs` | Its dialogs, its menu and what they start |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |
 
 `Cargo.toml` takes DeniseUI from a branch until a release has what Skuff needs.

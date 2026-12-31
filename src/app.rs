@@ -3,17 +3,26 @@
 //! It never learns whether it is in a window or on a bare screen; `main.rs`
 //! has the two ways of showing it.
 
+mod files;
+
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use denise::icon::{Icon, Shape};
-use denise::{ElementState, InputEvent, KeyCode, Modifiers, Rect, Role, Size, Theme};
+use denise::{
+    ElementState, InputEvent, KeyCode, Modifiers, PointerButton, Rect, Role, Size, Theme,
+};
 use denise_text::{GlyphSource, TextStyle};
-use denise_ui::widgets::{Align, Button, Column, Label, List, SortOrder, Table, TextInput};
+use denise_ui::widgets::{
+    Align, Button, Column, Label, List, MenuEvent, Progress, SortOrder, Table, TextInput,
+};
 use denise_ui::{NodeId, TabEvent, Tabs, Ui};
 
 use crate::folder::{self, Key};
+use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
 use crate::tab::Tab;
+use files::{Choice, Clip, Dialog};
 
 static BACK: Icon = Icon::new(&[Shape::fore(&[(70, 15), (70, 85), (25, 50)])]);
 static FORWARD: Icon = Icon::new(&[Shape::fore(&[(30, 15), (75, 50), (30, 85)])]);
@@ -32,6 +41,9 @@ pub enum Message {
     Up(usize),
     PathEntered(usize),
     FilterEntered(usize),
+    Menu(MenuEvent),
+    Choice(Choice),
+    StopJobs,
 }
 
 /// What a key does before any widget sees it.
@@ -53,6 +65,17 @@ enum Command {
     Sort(Key),
     Leave,
     Quit,
+    Open,
+    Copy,
+    Cut,
+    Paste,
+    CopyOver,
+    MoveOver,
+    Rename,
+    NewFolder,
+    Trash,
+    Delete,
+    Undo,
 }
 
 /// The command for a key, if it is one. `in_text` is whether the key is being
@@ -77,7 +100,20 @@ fn command(code: KeyCode, held: Modifiers, in_text: bool) -> Option<Command> {
         KeyCode::Digit1 if primary => Command::Sort(Key::Name),
         KeyCode::Digit2 if primary => Command::Sort(Key::Size),
         KeyCode::Digit3 if primary => Command::Sort(Key::Modified),
+        // In a field these are about its text, or will be.
+        KeyCode::C if primary && !in_text => Command::Copy,
+        KeyCode::X if primary && !in_text => Command::Cut,
+        KeyCode::V if primary && !in_text => Command::Paste,
+        KeyCode::Z if primary && !shift && !in_text => Command::Undo,
+        KeyCode::Delete if shift && !in_text => Command::Delete,
+        KeyCode::Delete if !in_text => Command::Trash,
+        // A Mac's keyboard has no other key for it.
+        KeyCode::Backspace if primary && !in_text => Command::Trash,
+        KeyCode::N if primary && shift => Command::NewFolder,
+        KeyCode::F2 => Command::Rename,
         KeyCode::F3 => Command::Panes,
+        KeyCode::F5 if shift => Command::CopyOver,
+        KeyCode::F6 if shift => Command::MoveOver,
         KeyCode::F5 => Command::Again,
         KeyCode::F6 => Command::OtherPane,
         KeyCode::ArrowLeft if alt && !in_text => Command::Back,
@@ -135,8 +171,22 @@ pub struct App {
     places: Vec<Place>,
     sidebar: NodeId,
     status: NodeId,
+    /// How far a job has come, and the button that stops it.
+    bar: NodeId,
+    stop: NodeId,
     /// Said in the status bar until the next thing is done.
-    notice: Option<String>,
+    notice: Option<(Role, String)>,
+    jobs: Vec<Job>,
+    /// When they were last looked at.
+    looked_ms: u64,
+    /// Questions they have, until there is room for one.
+    asked: VecDeque<Question>,
+    dialog: Option<Dialog>,
+    /// What the rows of the open menu do.
+    menu: Vec<Option<Command>>,
+    clip: Option<Clip>,
+    /// What each job did, for taking back the last.
+    undo: Vec<Vec<Step>>,
     size: Size,
     scale: f32,
     /// The text size in logical pixels, which everything else is measured in.
@@ -164,6 +214,7 @@ impl App {
                 Added::Input(w) => ui.add(root, w, nowhere),
                 Added::Table(w) => ui.add(root, w, nowhere),
                 Added::Label(w) => ui.add(root, w, nowhere),
+                Added::Progress(w) => ui.add(root, w, nowhere),
             };
             // `add` refuses only a parent that is gone, and the root never is.
             id.expect("the root takes children")
@@ -184,6 +235,10 @@ impl App {
         let status = add(Added::Label(
             Label::new("").with_align(Align::Start, Align::Center),
         ));
+        let bar = add(Added::Progress(Progress::new(0.0)));
+        let stop = add(Added::Button(
+            Button::new("Stop", Message::StopJobs).with_role(Role::Base300),
+        ));
         for pane in &panes {
             for (id, tip) in [
                 (pane.nodes.back, "Back (Alt+Left)"),
@@ -200,7 +255,16 @@ impl App {
             places,
             sidebar,
             status,
+            bar,
+            stop,
             notice: None,
+            jobs: Vec::new(),
+            looked_ms: 0,
+            asked: VecDeque::new(),
+            dialog: None,
+            menu: Vec::new(),
+            clip: None,
+            undo: Vec::new(),
             size,
             scale,
             font_size,
@@ -261,10 +325,6 @@ impl App {
         if let Some(list) = self.ui.widget_mut::<List<Message>>(self.sidebar) {
             list.set_style(style);
         }
-        self.ui.set_layout(
-            self.status,
-            Rect::new(gap, floor, (width - 2 * gap).max(0), row),
-        );
         if let Some(label) = self.ui.widget_mut::<Label>(self.status) {
             label.set_style(style);
         }
@@ -328,7 +388,8 @@ impl App {
                 self.show(index);
             }
         }
-        self.show_status();
+        self.lay_out_status();
+        self.lay_out_dialog();
     }
 
     /// Shows a pane's tab as it stands.
@@ -371,6 +432,7 @@ impl App {
             };
             table.set_sorted(column.map(|c| (c, order)));
             table.set_selected(tab.selected);
+            table.set_marked(tab.marked.iter().copied());
             table.set_scroll(tab.scroll);
         }
     }
@@ -412,28 +474,39 @@ impl App {
         if hidden > 0 && !tab.view.hidden {
             said += &format!(", {hidden} hidden");
         }
-        if let Some(entry) = tab.selected_entry() {
-            said += &format!("  ·  {}", entry.label);
-            if let Some(size) = entry.size {
-                said += &format!("  ·  {}", folder::size(size));
-            }
+        let marked: Vec<_> = tab.marked.iter().filter_map(|&r| tab.entry(r)).collect();
+        match marked[..] {
+            [] => {}
+            [one] => said += &format!("  ·  {}", one.label),
+            _ => said += &format!("  ·  {} selected", marked.len()),
+        }
+        // Folders have none, and are not counted as nothing.
+        let sizes: Vec<u64> = marked.iter().filter_map(|e| e.size).collect();
+        if !sizes.is_empty() {
+            let sum = sizes.iter().fold(0, |sum: u64, &n| sum.saturating_add(n));
+            said += &format!("  ·  {}", folder::size(sum));
         }
         if tab.is_loading() {
             said = "Reading…".into();
         }
-        let wrong = tab.error.is_some();
-        let said = tab.error.clone().or(notice).unwrap_or(said);
+        let error = tab.error.clone().map(|e| (Role::Error, e));
+        let (role, mut said) = error.or(notice).unwrap_or((Role::BaseContent, said));
         self.title = format!("{} — Skuff", tab.title());
+        let at_work = self.at_work();
+        if let Some((doing, part)) = at_work {
+            // Something gone wrong is not hidden by the next thing.
+            if role != Role::Error {
+                said = doing;
+            }
+            self.show_work(part);
+        }
+        let tab = self.panes[self.active].tab();
         let here = self.places.iter().position(|p| p.dir == tab.dir);
         if let Some(list) = self.ui.widget_mut::<List<Message>>(self.sidebar) {
             list.set_selected(here);
         }
         if let Some(label) = self.ui.widget_mut::<Label>(self.status) {
-            label.set_role(if wrong {
-                Role::Error
-            } else {
-                Role::BaseContent
-            });
+            label.set_role(role);
             label.set_text(said);
         }
     }
@@ -445,8 +518,19 @@ impl App {
         // What a command's own key types is not typed as well.
         let mut taken = false;
         for event in events {
+            if !matches!(event, InputEvent::SurfaceResized { .. }) {
+                if self.dialog_takes(event, now_ms) {
+                    taken = false;
+                    continue;
+                }
+                if self.ui.popup_open() {
+                    self.pass(event, now_ms);
+                    continue;
+                }
+            }
             match *event {
                 InputEvent::SurfaceResized { size, scale_factor } => {
+                    self.ui.close_popup();
                     self.ui.handle(std::slice::from_ref(event));
                     self.size = size;
                     if scale_factor != self.scale {
@@ -479,6 +563,15 @@ impl App {
                     }
                     self.pass(event, now_ms);
                 }
+                InputEvent::PointerButton {
+                    state: ElementState::Up,
+                    button,
+                    position,
+                    ..
+                } => {
+                    self.pass(event, now_ms);
+                    self.clicked_list(position, button == PointerButton::Right);
+                }
                 _ => self.pass(event, now_ms),
             }
         }
@@ -498,6 +591,7 @@ impl App {
                 self.show_status();
             }
         }
+        self.hear(now_ms);
         // A list that was empty may have rows now, and can be typed at.
         if self.ui.focused().is_none() {
             self.focus_table();
@@ -570,6 +664,9 @@ impl App {
     /// The keyboard to the active pane's list. An empty one does not take it,
     /// and then nothing has it, least of all the other pane.
     fn focus_table(&mut self) {
+        if self.dialog.is_some() || self.ui.popup_open() {
+            return;
+        }
         self.ui.focus(None);
         self.ui.focus(Some(self.panes[self.active].nodes.table));
     }
@@ -585,7 +682,14 @@ impl App {
                 }
             }
             Message::Tab(index, event) => self.on_tab(index, event),
-            Message::Select(index, row) => self.panes[index].tab().selected = Some(row),
+            Message::Select(index, row) => {
+                let pane = &mut self.panes[index];
+                let table = self.ui.widget::<Table<Message>>(pane.nodes.table);
+                let marked = table.map_or(Vec::new(), |t| t.marked().collect());
+                let tab = pane.tab();
+                tab.selected = Some(row);
+                tab.marked = marked;
+            }
             Message::Open(index, row) => self.open(index, row),
             Message::Header(index, column) => {
                 self.active = index;
@@ -616,6 +720,9 @@ impl App {
                     self.open(index, row);
                 }
             }
+            Message::Menu(event) => self.on_menu(event),
+            Message::Choice(choice) => self.choose(choice),
+            Message::StopJobs => self.jobs.iter().for_each(Job::stop),
         }
         self.show_status();
     }
@@ -629,7 +736,7 @@ impl App {
             let dir = tab.dir.join(&entry.name);
             tab.go(dir);
         } else {
-            self.notice = Some("Skuff only looks for now: it does not open files yet".into());
+            self.notice = Some((Role::BaseContent, "Skuff does not open files yet".into()));
         }
     }
 
@@ -746,7 +853,13 @@ impl App {
                 self.changed();
                 self.focus_table();
             }
-            Command::Quit => self.quit = true,
+            Command::Quit => self.quit = self.may_quit(),
+            Command::Open => {
+                if let Some(row) = pane.tab().selected {
+                    self.open(self.active, row);
+                }
+            }
+            command => self.run_on_files(command),
         }
         self.show_status();
     }
@@ -787,6 +900,7 @@ enum Added {
     Input(TextInput<Message>),
     Table(Table<Message>),
     Label(Label),
+    Progress(Progress),
 }
 
 /// One pane's widgets, saying which pane they are.
@@ -822,10 +936,12 @@ fn table_of(pane: usize, columns: Vec<Column>) -> Table<Message> {
         Table::new(columns, |r| Message::Select(0, r))
             .on_activate(|r| Message::Open(0, r))
             .on_header(|c| Message::Header(0, c))
+            .multi_select()
     } else {
         Table::new(columns, |r| Message::Select(1, r))
             .on_activate(|r| Message::Open(1, r))
             .on_header(|c| Message::Header(1, c))
+            .multi_select()
     }
 }
 

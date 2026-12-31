@@ -55,12 +55,17 @@ pub fn run(start: Start) -> Result<(), Error> {
             paint(&mut app, screen.as_mut(), &mut shadow, age)?;
             age = BufferAge::Frames(1);
         }
-        let mut wait = if app.is_loading() { READING } else { IDLE };
+        let mut wait = if app.is_loading() || app.is_working() {
+            READING
+        } else {
+            IDLE
+        };
         if let Some(wake) = app.ui.next_wake_ms() {
             wait = wait.min(Duration::from_millis(wake.saturating_sub(now())));
         }
         input.wait(Some(wait))?;
     }
+    app.stop_jobs();
     Ok(())
 }
 

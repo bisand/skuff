@@ -1,0 +1,337 @@
+use super::*;
+use crate::tab::tests::Scratch;
+
+/// Does it to the end, answering every question the same.
+fn run(work: Work, answer: Answer) -> Report {
+    let job = Job::start(work);
+    loop {
+        match job.news.recv_timeout(Duration::from_secs(20)).unwrap() {
+            News::Asks(question) => question.answer.send((answer, false)).unwrap(),
+            News::Done(report) => return report,
+        }
+    }
+}
+
+fn text(path: impl AsRef<Path>) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| format!("<{:?}>", e.kind()))
+}
+
+/// Everything under a folder, with what is in the files.
+fn tree(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for name in list(dir).unwrap() {
+        let (path, name) = (dir.join(&name), name.to_string_lossy().into_owned());
+        let kind = fs::symlink_metadata(&path).unwrap().file_type();
+        if kind.is_symlink() {
+            found.push(format!(
+                "{name} -> {}",
+                fs::read_link(&path).unwrap().display()
+            ));
+        } else if kind.is_dir() {
+            found.push(format!("{name}/"));
+            found.extend(
+                tree(&path)
+                    .into_iter()
+                    .map(|inner| format!("{name}/{inner}")),
+            );
+        } else {
+            found.push(format!("{name}={}", text(&path)));
+        }
+    }
+    found
+}
+
+/// `Scratch`, with two folders `a` and `b` that have some names in common.
+fn two(name: &str) -> (Scratch, PathBuf, PathBuf) {
+    let scratch = Scratch::new(name);
+    let (a, b) = (scratch.0.join("a"), scratch.0.join("b"));
+    for (path, text) in [
+        ("a/box/same", "from a"),
+        ("a/box/only-a", "from a"),
+        ("a/file.txt", "from a"),
+        ("b/box/same", "from b"),
+        ("b/box/only-b", "from b"),
+        ("b/file.txt", "from b"),
+    ] {
+        let path = scratch.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    (scratch, a, b)
+}
+
+fn both(dir: &Path) -> Vec<PathBuf> {
+    vec![dir.join("box"), dir.join("file.txt")]
+}
+
+const SKIPPED: [&str; 4] = [
+    "box/",
+    "box/only-b=from b",
+    "box/same=from b",
+    "file.txt=from b",
+];
+
+#[test]
+fn every_answer_loses_nothing_and_undo_puts_it_all_back() {
+    for take in [false, true] {
+        for answer in [
+            Answer::Skip,
+            Answer::KeepBoth,
+            Answer::Replace,
+            Answer::Stop,
+        ] {
+            let (_scratch, a, b) = two(&format!("answers-{take}-{answer:?}"));
+            let before = (tree(&a), tree(&b));
+            let (from, to) = (both(&a), b.clone());
+            let work = if take {
+                Work::Move { from, to }
+            } else {
+                Work::Copy { from, to }
+            };
+            let report = run(work, answer);
+            assert_eq!(report.problem, None, "{take} {answer:?}");
+            assert_eq!(report.stopped, answer == Answer::Stop);
+            let after = tree(&b);
+            match answer {
+                Answer::Skip | Answer::Stop => assert_eq!(after, SKIPPED),
+                Answer::KeepBoth => {
+                    assert_eq!(text(b.join("file 2.txt")), "from a");
+                    assert_eq!(text(b.join("box 2/same")), "from a");
+                    assert_eq!(text(b.join("file.txt")), "from b");
+                }
+                Answer::Replace => assert_eq!(
+                    after,
+                    [
+                        "box/",
+                        "box/only-a=from a",
+                        "box/only-b=from b",
+                        "box/same=from a",
+                        "file.txt=from a"
+                    ]
+                ),
+            }
+            if !take {
+                assert_eq!(tree(&a), before.0, "a copy leaves the original");
+            } else if matches!(answer, Answer::KeepBoth | Answer::Replace) {
+                assert_eq!(tree(&a), [""; 0]);
+            }
+
+            let undone = run(Work::Undo(report.steps), Answer::Stop);
+            assert_eq!(undone.problem, None, "{take} {answer:?}");
+            assert_eq!((tree(&a), tree(&b)), before, "{take} {answer:?}");
+        }
+    }
+}
+
+#[test]
+fn a_copy_beside_itself_gets_a_name_and_a_move_there_does_nothing() {
+    let (_scratch, a, _) = two("beside");
+    let before = tree(&a);
+    let there = |from| Work::Copy {
+        from,
+        to: a.clone(),
+    };
+    let report = run(there(vec![a.join("file.txt")]), Answer::Stop);
+    assert_eq!(report.made, [a.join("file 2.txt")]);
+    fs::remove_file(a.join("file 2.txt")).unwrap();
+    let report = run(
+        Work::Move {
+            from: both(&a),
+            to: a.clone(),
+        },
+        Answer::Stop,
+    );
+    assert!(report.steps.is_empty());
+    assert_eq!(tree(&a), before);
+}
+
+#[test]
+fn a_folder_does_not_go_inside_itself() {
+    let (_scratch, a, _) = two("inside");
+    let before = tree(&a);
+    for take in [true, false] {
+        let (from, to) = (vec![a.clone()], a.join("box"));
+        let work = if take {
+            Work::Move { from, to }
+        } else {
+            Work::Copy { from, to }
+        };
+        assert_eq!(run(work, Answer::Replace).problems, 1);
+        assert_eq!(tree(&a), before);
+    }
+}
+
+#[test]
+fn what_holds_the_original_is_not_replaced_by_it() {
+    let scratch = Scratch::new("holds");
+    fs::create_dir_all(scratch.0.join("x")).unwrap();
+    fs::write(scratch.0.join("x/x"), "inner").unwrap();
+    let work = Work::Move {
+        from: vec![scratch.0.join("x/x")],
+        to: scratch.0.clone(),
+    };
+    assert_eq!(run(work, Answer::Replace).problems, 1);
+    assert_eq!(text(scratch.0.join("x/x")), "inner");
+}
+
+#[test]
+fn renaming_never_writes_over_and_can_change_only_the_case() {
+    let scratch = Scratch::new("rename");
+    let at = |name: &str| scratch.0.join(name);
+    fs::write(at("other"), "other").unwrap();
+    let work = |from: &str, to: &str| Work::Rename {
+        from: at(from),
+        to: at(to),
+    };
+    assert_eq!(run(work("note.txt", "other"), Answer::Replace).problems, 1);
+    assert_eq!(
+        (text(at("note.txt")), text(at("other"))),
+        ("hello".into(), "other".into())
+    );
+    assert_eq!(
+        run(work("note.txt", "Note.txt"), Answer::Stop).problem,
+        None
+    );
+    assert!(
+        list(&scratch.0)
+            .unwrap()
+            .contains(std::ffi::OsStr::new("Note.txt"))
+    );
+    // An empty folder is what plain rename replaces without a word.
+    assert_eq!(run(work("one", "two"), Answer::Replace).problems, 1);
+}
+
+#[test]
+fn a_stopped_copy_leaves_no_half_of_a_file() {
+    let scratch = Scratch::new("stopped");
+    let big = scratch.0.join("big");
+    File::create(&big).unwrap().set_len(20 << 30).unwrap();
+    let to = scratch.0.join("two");
+    let job = Job::start(Work::Copy {
+        from: vec![big.clone()],
+        to: to.clone(),
+    });
+    while job.progress().done == 0 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(to.join("big").exists());
+    assert_eq!(job.progress().total, 20 << 30);
+    drop(job);
+    assert_eq!(tree(&to), [""; 0]);
+    assert!(big.exists());
+}
+
+#[test]
+fn deleting_a_link_leaves_what_it_points_at() {
+    let (_scratch, a, b) = two("delete");
+    link(&b, &a.join("link")).unwrap();
+    let before = tree(&b);
+    let report = run(Work::Delete(vec![a.clone()]), Answer::Stop);
+    assert!(report.problem.is_none() && report.steps.is_empty());
+    assert!(!a.exists());
+    assert_eq!(tree(&b), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_has_the_links_modes_and_times_and_says_what_it_left_out() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let (scratch, a, _) = two("likeness");
+    let to = scratch.0.join("two");
+    link(Path::new("nowhere"), &a.join("broken")).unwrap();
+    link(Path::new(".."), &a.join("round")).unwrap();
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    let file = a.join("file.txt");
+    File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o4751)).unwrap();
+    fs::set_permissions(a.join("box"), fs::Permissions::from_mode(0o555)).unwrap();
+    // Opened, a socket or a pipe would never answer.
+    let _socket = std::os::unix::net::UnixListener::bind(a.join("s"));
+    let has_socket = a.join("s").exists();
+
+    let report = run(
+        Work::Copy {
+            from: vec![a.clone()],
+            to: to.clone(),
+        },
+        Answer::Stop,
+    );
+    let copy = to.join("a");
+    let mode = |path: PathBuf| fs::metadata(path).unwrap().mode() & 0o7777;
+    assert_eq!(mode(copy.join("file.txt")), 0o751);
+    assert_eq!(mode(copy.join("box")), 0o555);
+    for dir in [&a, &copy] {
+        fs::set_permissions(dir.join("box"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(
+        fs::metadata(copy.join("file.txt"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        old
+    );
+    assert_eq!(
+        report.problems,
+        usize::from(has_socket),
+        "{:?}",
+        report.problem
+    );
+    let _ = fs::remove_file(a.join("s"));
+    assert_eq!(tree(&copy), tree(&a));
+}
+
+/// On Linux `/dev/shm` is another disk than the rest, nearly always.
+#[cfg(target_os = "linux")]
+#[test]
+fn moving_to_another_disk_takes_away_only_what_arrived() {
+    let (scratch, a, _) = two("disks");
+    let shm = PathBuf::from(format!("/dev/shm/skuff-{}", std::process::id()));
+    if fs::create_dir_all(&shm).is_err() || same_disk(&shm, &a) {
+        eprintln!("skipped: there is no other disk");
+        return;
+    }
+    let _gone = Scratch(shm.clone());
+    let before = tree(&a);
+    let there = || Work::Move {
+        from: vec![a.clone()],
+        to: shm.clone(),
+    };
+    let report = run(there(), Answer::Stop);
+    assert_eq!(report.problem, None);
+    assert!(!a.exists());
+    assert_eq!(tree(&shm.join("a")), before);
+    assert_eq!(run(Work::Undo(report.steps), Answer::Stop).problem, None);
+    assert_eq!(tree(&a), before);
+    assert_eq!(tree(&shm), [""; 0]);
+
+    // One part cannot be copied, so all of it stays and none of it is there.
+    let _socket = std::os::unix::net::UnixListener::bind(a.join("s")).unwrap();
+    let report = run(there(), Answer::Stop);
+    assert_eq!((report.problems, report.steps.len()), (1, 0));
+    assert_eq!(tree(&shm), [""; 0]);
+    fs::remove_file(a.join("s")).unwrap();
+    assert_eq!(tree(&a), before);
+
+    // And what is thrown away there stays on that disk, and comes back.
+    fs::write(shm.join("x y"), "there").unwrap();
+    let report = run(Work::Trash(vec![shm.join("x y")]), Answer::Stop);
+    assert_eq!(report.problem, None);
+    let [Step::Trashed(at)] = &report.steps[..] else {
+        panic!("{:?}", report.steps);
+    };
+    assert!(at.at.starts_with("/dev/shm"), "{at:?}");
+    assert!(
+        text(at.info.as_ref().unwrap())
+            .contains(&format!("\nPath=skuff-{}/x%20y\n", std::process::id()))
+    );
+    let info = at.info.clone().unwrap();
+    assert_eq!(run(Work::Undo(report.steps), Answer::Stop).problem, None);
+    assert_eq!(text(shm.join("x y")), "there");
+    assert!(!info.exists());
+    drop(scratch);
+}
