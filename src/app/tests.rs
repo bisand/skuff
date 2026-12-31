@@ -17,6 +17,11 @@ impl Hand {
             16,
         );
         let mut hand = Self { app, now: 0 };
+        // Nothing is opened by a test. What would be is said in the status bar.
+        hand.app.opener = |paths, tell| {
+            let names: Vec<_> = paths.iter().map(|p| folder::name_of(p)).collect();
+            tell.send(format!("opened {}", names.join(" "))).unwrap();
+        };
         hand.settle();
         hand
     }
@@ -552,4 +557,50 @@ fn the_side_bar_s_headings_go_nowhere_and_its_places_do() {
     let y = list.y + row * system.unwrap() as i32 + row / 2;
     hand.click(Point::new(list.x + 40, y));
     assert_eq!(hand.dir().parent(), None);
+}
+
+// — opening —
+
+#[test]
+fn files_are_opened_all_that_are_marked_and_folders_gone_into() {
+    let scratch = Scratch::new("open");
+    std::fs::write(scratch.0.join("b.txt"), "").unwrap();
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.status(), "opened note.txt");
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.app.open(0, 3);
+    hand.give(&[]);
+    assert_eq!(hand.status(), "opened b.txt note.txt", "and no folders");
+    // On a folder, it is the folder that is meant.
+    hand.app.open(0, 0);
+    hand.settle();
+    assert_eq!(hand.dir(), scratch.0.join("one"));
+}
+
+#[test]
+fn a_whole_folder_of_files_is_not_opened_by_a_slip() {
+    let scratch = Scratch::new("many");
+    for n in 0..20 {
+        std::fs::write(scratch.0.join(format!("{n}.txt")), "").unwrap();
+    }
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.app.open(0, 5);
+    hand.app.show_status();
+    assert!(hand.status().contains("21 items"), "{}", hand.status());
+    assert!(hand.app.unopened.1.try_recv().is_err());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_s_programs_are_opened_and_not_gone_into() {
+    let scratch = Scratch::new("app");
+    std::fs::create_dir(scratch.0.join("Editor.app")).unwrap();
+    let mut hand = Hand::at(&scratch);
+    assert_eq!(hand.rows(), ["one", "two", "Editor.app", "note.txt"]);
+    hand.app.open(0, 2);
+    hand.give(&[]);
+    assert_eq!(hand.status(), "opened Editor.app");
 }

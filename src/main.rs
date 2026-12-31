@@ -9,6 +9,7 @@ mod console;
 mod crumbs;
 mod folder;
 mod icons;
+mod opener;
 mod ops;
 mod places;
 mod tab;
@@ -35,7 +36,7 @@ usage: skuff [FOLDER]
 
 Shows FOLDER, or the home folder.
 
-  Enter, double-click   open a folder
+  Enter, double-click   open a folder, or a file in its own program
   Backspace, Alt+Up     the folder above
   Alt+Left, Alt+Right   back and forward
   any letter, Ctrl+F    filter by name; Escape clears it

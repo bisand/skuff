@@ -14,7 +14,7 @@ pub struct Entry {
     pub name: OsString,
     /// Its name as shown: see [`printable`].
     pub label: String,
-    /// A folder, or a link to one.
+    /// A folder to go into, or a link to one.
     pub folder: bool,
     /// In bytes; `None` for a folder.
     pub size: Option<u64>,
@@ -33,14 +33,12 @@ pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
             .or_else(|_| found.metadata())
             .ok();
         let name = found.file_name();
-        let folder = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        let folder = dir && !crate::opener::is_program(Path::new(&name));
         entries.push(Entry {
             label: printable(&name.to_string_lossy()),
             folder,
-            size: meta
-                .as_ref()
-                .filter(|_| !folder)
-                .map(std::fs::Metadata::len),
+            size: meta.as_ref().filter(|_| !dir).map(std::fs::Metadata::len),
             modified: meta.as_ref().and_then(|m| m.modified().ok()),
             hidden: is_hidden(&found),
             name,
@@ -71,6 +69,12 @@ pub fn printable(name: &str) -> String {
             || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
     };
     name.replace(odd, "\u{FFFD}")
+}
+
+/// The last part of a path, safe to show.
+pub fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    printable(&name.to_string_lossy())
 }
 
 /// What the rows are ordered by, in the order the columns stand.

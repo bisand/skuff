@@ -4,11 +4,12 @@ A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
 macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 *Skuff* is Norwegian for a drawer.
 
-**It is young.** It copies, moves, renames and throws away, but does not open files yet.
+**It is young.** It copies, moves, renames, throws away and opens files, but does not drag them yet.
 
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
 - Type to filter; sort by name, size or date
+- Opens files in the program your desktop has for them
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
 - Nothing is written over: a name that is taken is asked about, and what is
@@ -36,6 +37,8 @@ adding one.
 
 ## What it does not do
 
+- On a bare screen, with no desktop, there is nothing to open files with
+- A program that runs in a terminal opens files only if GIO knows your terminal; it does not know foot
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*; on Windows not at all yet
 - Copies keep permissions and times, but not extended attributes
@@ -44,7 +47,7 @@ adding one.
 
 ## What comes next
 
-1. The desktop: opening files, the file clipboard, dragging
+1. The desktop: choosing the program to open with, the file clipboard, dragging
 2. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
 
 ## Where things are
@@ -54,6 +57,7 @@ adding one.
 | `src/folder.rs` | Reading a folder, sorting, filtering |
 | `src/tab.rs` | One tab: its history and its background reading |
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
+| `src/opener.rs` | Opening files in other programs |
 | `src/trash.rs` | The trash |
 | `src/places.rs` | The side bar |
 | `src/crumbs.rs` | The path bar |

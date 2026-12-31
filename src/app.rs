@@ -7,7 +7,7 @@ mod files;
 
 use std::collections::VecDeque;
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use denise::icon::Icon;
 use denise::{
@@ -23,6 +23,7 @@ use denise_ui::{NodeId, TabEvent, Tabs, Ui};
 use crate::crumbs::Crumbs;
 use crate::folder::{self, Key};
 use crate::icons;
+use crate::opener;
 use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
 use crate::tab::Tab;
@@ -189,6 +190,9 @@ pub struct App {
     rows: Vec<Option<usize>>,
     /// What the drives say of the room they have left.
     room: Receiver<(PathBuf, u64)>,
+    /// What opens files, and what it says of those it could not.
+    opener: fn(Vec<PathBuf>, Sender<String>),
+    unopened: (Sender<String>, Receiver<String>),
     side: NodeId,
     sidebar: NodeId,
     status: NodeId,
@@ -283,6 +287,8 @@ impl App {
             places: Vec::new(),
             rows: Vec::new(),
             room: channel().1,
+            opener: opener::open,
+            unopened: channel(),
             side,
             sidebar,
             status,
@@ -729,6 +735,10 @@ impl App {
                 self.show_status();
             }
         }
+        for problem in self.unopened.1.try_iter().collect::<Vec<_>>() {
+            self.notice = Some((Role::Error, problem));
+            self.show_status();
+        }
         let mut told = false;
         for (dir, free) in self.room.try_iter() {
             for place in self.places.iter_mut().filter(|p| p.dir == dir) {
@@ -897,7 +907,11 @@ impl App {
         self.show_status();
     }
 
+    /// Goes into the folder on this row, or opens the file on it, and any other
+    /// files marked with it.
     fn open(&mut self, index: usize, row: usize) {
+        /// More than this is a slip of the hand.
+        const MOST: usize = 20;
         let tab = self.panes[index].tab();
         let Some(entry) = tab.entry(row) else {
             return;
@@ -905,8 +919,29 @@ impl App {
         if entry.folder {
             let dir = tab.dir.join(&entry.name);
             tab.go(dir);
+            return;
+        }
+        let rows = if tab.marked.contains(&row) {
+            &tab.marked[..]
         } else {
-            self.notice = Some((Role::BaseContent, "Skuff does not open files yet".into()));
+            &[row]
+        };
+        let files = rows.iter().filter_map(|&row| tab.entry(row));
+        let files: Vec<PathBuf> = files
+            .filter(|e| !e.folder)
+            .map(|e| tab.dir.join(&e.name))
+            .collect();
+        let said = match &files[..] {
+            [one] => format!("Opening {}…", files::short(&folder::name_of(one))),
+            some if some.len() > MOST => format!(
+                "That is {}. Skuff opens {MOST} at a time at most",
+                files::count(some.len())
+            ),
+            some => format!("Opening {}…", files::count(some.len())),
+        };
+        self.notice = Some((Role::BaseContent, said));
+        if files.len() <= MOST {
+            (self.opener)(files, self.unopened.0.clone());
         }
     }
 

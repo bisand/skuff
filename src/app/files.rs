@@ -1,7 +1,7 @@
 //! What a hand does to files: the jobs it starts, the questions they ask, and
 //! the menu they are all in.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
 
 use denise::{InputEvent, KeyCode, Point, Rect, Role};
@@ -11,7 +11,7 @@ use denise_ui::widgets::{
 };
 
 use super::{App, Command, Message};
-use crate::folder::{self, Key, printable};
+use crate::folder::{self, Key, name_of};
 use crate::ops::{Answer, Job, News, Question, Report, Work};
 
 /// What a button in a dialog says.
@@ -337,7 +337,7 @@ impl App {
         let some = !self.panes[index].tab().marked.is_empty();
         let one = self.panes[index].tab().marked.len() == 1;
         let mut rows = vec![
-            Some(("Open", "Enter", one, Command::Open)),
+            Some(("Open", "Enter", some, Command::Open)),
             None,
             Some(("Cut", "Cmd+X", some, Command::Cut)),
             Some(("Copy", "Cmd+C", some, Command::Copy)),
@@ -715,14 +715,9 @@ fn check(name: &str) -> Result<(), &'static str> {
     }
 }
 
-fn name_of(path: &Path) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    printable(&name.to_string_lossy())
-}
-
 /// A name with its middle taken out if it is a long one: both its beginning
 /// and its ending say what it is.
-fn short(name: &str) -> String {
+pub(super) fn short(name: &str) -> String {
     const LONGEST: usize = 40;
     let count = name.chars().count();
     if count <= LONGEST {
@@ -733,7 +728,7 @@ fn short(name: &str) -> String {
     start.chain(['…']).chain(end).collect()
 }
 
-fn count(n: usize) -> String {
+pub(super) fn count(n: usize) -> String {
     format!("{n} {}", if n == 1 { "item" } else { "items" })
 }
 
