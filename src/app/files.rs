@@ -2,17 +2,19 @@
 //! the menu they are all in.
 
 use std::path::PathBuf;
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{TryRecvError, channel};
 
 use denise::{InputEvent, KeyCode, Point, Rect, Role};
 use denise_ui::NodeId;
 use denise_ui::widgets::{
-    Button, Checkbox, Label, MenuEvent, MenuItem, Panel, Progress, Table, TextInput, open_menu_at,
+    Button, Checkbox, Label, List, ListItem, MenuEvent, MenuItem, Panel, Progress, Table,
+    TextInput, open_menu_at,
 };
 
 use super::{App, Command, Message};
 use crate::folder::{self, Key, name_of};
 use crate::ops::{Answer, Job, News, Question, Report, Work};
+use crate::programs::Program;
 
 /// What a button in a dialog says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +30,7 @@ enum Asking {
     Rename(PathBuf),
     Taken(Question),
     Delete(Vec<PathBuf>),
+    With(Vec<PathBuf>, Vec<Program>),
     Quit,
 }
 
@@ -35,6 +38,8 @@ pub struct Dialog {
     asking: Asking,
     panel: NodeId,
     lines: Vec<NodeId>,
+    /// What there is to choose among, and what it is scrolled in.
+    list: Option<(NodeId, NodeId)>,
     input: Option<NodeId>,
     for_all: Option<NodeId>,
     buttons: Vec<NodeId>,
@@ -279,6 +284,7 @@ impl App {
                     Work::Move { from: chosen, to }
                 });
             }
+            Command::OpenWith if self.few_enough(&chosen) => self.look_for_programs(chosen),
             Command::Trash => self.start(Work::Trash(chosen)),
             Command::Delete => self.ask(Asking::Delete(chosen)),
             Command::NewFolder => self.ask(Asking::NewFolder(dir)),
@@ -297,6 +303,70 @@ impl App {
             },
             _ => {}
         }
+    }
+
+    // ----------------------------------------------------------------- opening
+
+    /// More than a few at once is a slip of the hand, and is said to be.
+    pub(super) fn few_enough(&mut self, files: &[PathBuf]) -> bool {
+        const MOST: usize = 20;
+        let few = files.len() <= MOST;
+        if !few {
+            let count = count(files.len());
+            let said = format!("That is {count}. Skuff opens {MOST} at a time at most");
+            self.notice = Some((Role::BaseContent, said));
+        }
+        few
+    }
+
+    pub(super) fn open_files(&mut self, files: Vec<PathBuf>, with: Option<Program>) {
+        let said = format!("Opening {}…", these(&files));
+        self.notice = Some((Role::BaseContent, said));
+        (self.opener)(files, with, self.unopened.0.clone());
+    }
+
+    /// Finds what there is to open them with, on a thread: other programs are
+    /// asked.
+    fn look_for_programs(&mut self, files: Vec<PathBuf>) {
+        let (tell, offer) = channel();
+        self.offer = Some(offer);
+        let find = self.finder;
+        std::thread::spawn(move || {
+            let found = find(&files);
+            if tell.send((files, found)).is_ok()
+                && let Some(wake) = crate::tab::WAKE.get()
+            {
+                wake();
+            }
+        });
+    }
+
+    /// Asks which program, once it is known what there is, and when nothing else
+    /// is being asked.
+    pub(super) fn hear_offer(&mut self) {
+        if self.dialog.is_some() || self.ui.popup_open() {
+            return;
+        }
+        let Some(offer) = &self.offer else {
+            return;
+        };
+        let found = match offer.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+            Ok(found) => Some(found),
+        };
+        self.offer = None;
+        let problem = match found {
+            Some((_, Ok(None))) => return,
+            Some((files, Ok(Some(programs)))) if !programs.is_empty() => {
+                self.ask(Asking::With(files, programs));
+                return;
+            }
+            Some((files, Err(e))) => format!("{}: {e}", these(&files)),
+            _ => "There is no program here to open it with".into(),
+        };
+        self.notice = Some((Role::Error, problem));
+        self.show_status();
     }
 
     // ---------------------------------------------------------------- the menu
@@ -338,6 +408,7 @@ impl App {
         let one = self.panes[index].tab().marked.len() == 1;
         let mut rows = vec![
             Some(("Open", "Enter", some, Command::Open)),
+            Some(("Open with…", "Cmd+Enter", some, Command::OpenWith)),
             None,
             Some(("Cut", "Cmd+X", some, Command::Cut)),
             Some(("Copy", "Cmd+C", some, Command::Copy)),
@@ -466,6 +537,23 @@ impl App {
             .into_iter()
             .map(|line| ui.add(scene, Label::new(line), nowhere).expect(HERE))
             .collect();
+        let mut list = None;
+        if let Asking::With(_, programs) = &asking {
+            let rows = rows(programs);
+            let first = rows.iter().position(Option::is_some);
+            let items = rows.iter().enumerate().map(|(at, row)| match row {
+                Some(program) => ListItem::new(programs[*program].name.clone()),
+                None if at == 0 && programs[0].fits => ListItem::new("For this kind").disabled(),
+                None => ListItem::new("Others").disabled(),
+            });
+            let items = List::inert(items)
+                .with_selected(first)
+                .on_activate(|_| Message::Choice(Choice::Yes))
+                .soft(Role::Base200);
+            let view = ui.add(scene, Panel::default(), nowhere).expect(HERE);
+            ui.set_scrollable(view, true);
+            list = Some((view, ui.add(view, items, nowhere).expect(HERE)));
+        }
         let mut typed = None;
         let input = name.map(|text| {
             let input = TextInput::new().with_submit(Message::Choice(Choice::Yes));
@@ -491,11 +579,14 @@ impl App {
             })
             .collect();
         // Where there is nothing to type, on what does no harm.
-        let first = input.or(buttons.first().copied());
+        let first = input
+            .or(list.map(|(_, list)| list))
+            .or(buttons.first().copied());
         self.dialog = Some(Dialog {
             asking,
             panel,
             lines,
+            list,
             input,
             for_all,
             buttons,
@@ -523,7 +614,22 @@ impl App {
         let width = (em * 34).min(screen_width - gap * 2).max(0);
         let line = em * 3 / 2;
         let rows = i32::from(dialog.input.is_some()) + i32::from(dialog.for_all.is_some()) + 1;
-        let height = em * 2 + line * dialog.lines.len() as i32 + (row + gap) * rows;
+        let mut height = em * 2 + line * dialog.lines.len() as i32 + (row + gap) * rows;
+        // As much of the list as there is, and is room for.
+        let theme = *self.ui.theme();
+        let mut listed = (0, 0);
+        if let Some((_, id)) = dialog.list
+            && let Some(list) = self.ui.widget_mut::<List<Message>>(id)
+        {
+            list.set_style(style);
+            let tall = list.preferred_height(&theme);
+            let room = (screen_height - gap * 2 - height - gap).clamp(0, em * 24);
+            let each = tall / list.items().len().max(1) as i32;
+            // Half a row at the end says that there are more.
+            let cut = (room - room % each.max(1) - each / 2).max(0);
+            listed = (tall, if tall > room { cut } else { tall });
+            height += listed.1 + gap;
+        }
         let (left, top) = (
             (screen_width - width) / 2,
             ((screen_height - height) / 3).max(0),
@@ -540,6 +646,11 @@ impl App {
             y += line;
         }
         y += gap;
+        if let Some((view, list)) = dialog.list {
+            ui.set_layout(view, Rect::new(x, y, inner, listed.1));
+            ui.set_layout(list, Rect::new(0, 0, inner, listed.0));
+            y += listed.1 + gap;
+        }
         if let Some(id) = dialog.input {
             ui.set_layout(id, Rect::new(x, y, inner, row));
             if let Some(input) = ui.widget_mut::<TextInput<Message>>(id) {
@@ -578,7 +689,41 @@ impl App {
                 state: denise::ElementState::Down,
                 ..
             } => self.choose(Choice::No),
+            InputEvent::Text { ch } if self.next_named(*ch) => {}
             _ => self.pass(event, now_ms),
+        }
+        true
+    }
+
+    /// A letter typed at a list goes to the next in it that begins with that.
+    fn next_named(&mut self, letter: char) -> bool {
+        let Some(Dialog {
+            asking: Asking::With(_, programs),
+            list: Some((view, id)),
+            ..
+        }) = &self.dialog
+        else {
+            return false;
+        };
+        let (view, id, theme) = (*view, *id, *self.ui.theme());
+        let rows = rows(programs);
+        let begins = |row: usize| {
+            let name = rows[row].map_or("", |at| &programs[at].name);
+            let first = name.chars().next();
+            first.is_some_and(|c| c.to_lowercase().eq(letter.to_lowercase()))
+        };
+        let Some(list) = self.ui.widget_mut::<List<Message>>(id) else {
+            return false;
+        };
+        let after = list.selected().map_or(0, |at| at + 1);
+        let next = (after..rows.len()).chain(0..after).find(|&row| begins(row));
+        let row = list.preferred_height(&theme) / rows.len().max(1) as i32;
+        if let Some(next) = next {
+            list.set_selected(Some(next));
+            // In the middle, or as near it as the list goes.
+            let half = self.ui.layout(view).map_or(0, |view| view.height / 2);
+            let at = Point::new(0, row * next as i32 - half);
+            self.ui.set_scroll(view, at);
         }
         true
     }
@@ -589,6 +734,8 @@ impl App {
         };
         let text = |id| self.ui.widget::<TextInput<Message>>(id);
         let typed = dialog.input.and_then(text).map(|i| i.text().to_owned());
+        let list = |(_, id)| self.ui.widget::<List<Message>>(id);
+        let row = dialog.list.and_then(list).and_then(List::selected);
         let all = |id| self.ui.widget::<Checkbox<Message>>(id);
         let for_all = dialog.for_all.and_then(all).is_some_and(Checkbox::checked);
 
@@ -632,12 +779,38 @@ impl App {
                     self.start(Work::Rename { from, to });
                 }
             }
+            (Asking::With(files, mut programs), _) => {
+                let program = row.and_then(|row| *rows(&programs).get(row)?);
+                if let Some(at) = program {
+                    self.open_files(files, Some(programs.swap_remove(at)));
+                }
+            }
             (Asking::Delete(paths), _) => self.start(Work::Delete(paths)),
             (Asking::Quit, _) => {
                 self.stop_jobs();
                 self.quit = true;
             }
         }
+    }
+}
+
+/// The program on each row of the list; the headings have none.
+fn rows(programs: &[Program]) -> Vec<Option<usize>> {
+    let mut rows = Vec::new();
+    for (at, program) in programs.iter().enumerate() {
+        if at == 0 || program.fits != programs[at - 1].fits {
+            rows.push(None);
+        }
+        rows.push(Some(at));
+    }
+    rows
+}
+
+/// The one there is by its name, or how many there are.
+fn these(paths: &[PathBuf]) -> String {
+    match paths {
+        [path] => short(&name_of(path)),
+        paths => count(paths.len()),
     }
 }
 
@@ -670,6 +843,13 @@ fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
                 vec![cancel, ("Delete", Choice::Yes, Role::Error)],
             )
         }
+        Asking::With(paths, _) => (
+            vec![match &paths[..] {
+                [path] => format!("Open “{}” with", short(&name_of(path))),
+                paths => format!("Open {} with", count(paths.len())),
+            }],
+            vec![cancel, ("Open", Choice::Yes, yes)],
+        ),
         Asking::Quit => (
             vec![
                 "Skuff is still working. Stop and quit?".into(),

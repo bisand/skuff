@@ -18,9 +18,21 @@ impl Hand {
         );
         let mut hand = Self { app, now: 0 };
         // Nothing is opened by a test. What would be is said in the status bar.
-        hand.app.opener = |paths, tell| {
+        hand.app.opener = |paths, with, tell| {
             let names: Vec<_> = paths.iter().map(|p| folder::name_of(p)).collect();
-            tell.send(format!("opened {}", names.join(" "))).unwrap();
+            let with = with.map_or(String::new(), |p| format!(" with {}", p.name));
+            tell.send(format!("opened {}{with}", names.join(" ")))
+                .unwrap();
+        };
+        hand.app.finder = |_| {
+            let one = |(name, fits): (&str, _)| Program {
+                name: name.into(),
+                file: name.into(),
+                fits,
+            };
+            let all = [("Editor", true), ("Vi", true), ("Ape", false)];
+            let more = [("Paint", false), ("Player", false)];
+            Ok(Some(all.into_iter().chain(more).map(one).collect()))
         };
         hand.settle();
         hand
@@ -591,6 +603,56 @@ fn a_whole_folder_of_files_is_not_opened_by_a_slip() {
     hand.app.show_status();
     assert!(hand.status().contains("21 items"), "{}", hand.status());
     assert!(hand.app.unopened.1.try_recv().is_err());
+}
+
+#[test]
+fn a_program_is_chosen_by_arrows_by_letter_or_not_at_all() {
+    let scratch = Scratch::new("with");
+    let mut hand = Hand::at(&scratch);
+    let mut ask = |then: &dyn Fn(&mut Hand)| {
+        hand.key(KeyCode::End, NONE);
+        hand.key(KeyCode::Enter, Modifiers::CTRL);
+        assert!(hand.app.dialog.is_some());
+        then(&mut hand);
+        hand.give(&[]);
+        assert!(hand.app.dialog.is_none());
+        hand.status().to_owned()
+    };
+    let enter = |hand: &mut Hand| hand.key(KeyCode::Enter, NONE);
+    assert_eq!(ask(&enter), "opened note.txt with Editor", "the usual one");
+    let said = ask(&|hand| {
+        for _ in 0..2 {
+            hand.key(KeyCode::ArrowDown, NONE);
+        }
+        enter(hand);
+    });
+    assert_eq!(said, "opened note.txt with Ape", "past the heading");
+    let said = ask(&|hand| {
+        hand.type_in("pP");
+        enter(hand);
+    });
+    assert_eq!(said, "opened note.txt with Player");
+    let said = ask(&|hand| hand.key(KeyCode::Escape, NONE));
+    assert!(!said.contains("open"), "{said}");
+}
+
+#[test]
+fn where_there_is_no_program_that_is_said() {
+    let scratch = Scratch::new("without");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::End, NONE);
+    for (finder, said) in [
+        (
+            (|_: &[PathBuf]| Ok(Some(vec![]))) as fn(&[PathBuf]) -> _,
+            "There is no program here to open it with",
+        ),
+        (|_| Err(io::Error::other("no")), "note.txt: no"),
+    ] {
+        hand.app.finder = finder;
+        hand.key(KeyCode::Enter, Modifiers::CTRL);
+        assert_eq!(hand.status(), said);
+        assert!(hand.app.dialog.is_none());
+    }
 }
 
 #[cfg(target_os = "macos")]

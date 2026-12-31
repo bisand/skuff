@@ -31,6 +31,10 @@ toml = { version = "1", default-features = false, features = ["display"] }
 # Renaming without replacing what is already there, and whose trash is whose.
 rustix = { version = "1", features = ["fs", "process"] }
 
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+# What a desktop entry says to run, and which terminal it runs in.
+alpymist-core = { git = "https://github.com/bisand/alpymist" }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 denise-drm = { version = "0.33.1", optional = true }
 denise-evdev = { version = "0.33.1", optional = true }

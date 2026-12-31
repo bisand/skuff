@@ -12,6 +12,7 @@ mod icons;
 mod opener;
 mod ops;
 mod places;
+mod programs;
 mod tab;
 mod trash;
 #[cfg(all(feature = "window", not(all(feature = "console", target_os = "linux"))))]
@@ -37,6 +38,7 @@ usage: skuff [FOLDER]
 Shows FOLDER, or the home folder.
 
   Enter, double-click   open a folder, or a file in its own program
+  Ctrl+Enter            open with another program
   Backspace, Alt+Up     the folder above
   Alt+Left, Alt+Right   back and forward
   any letter, Ctrl+F    filter by name; Escape clears it

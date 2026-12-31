@@ -6,6 +6,7 @@
 mod files;
 
 use std::collections::VecDeque;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -26,6 +27,7 @@ use crate::icons;
 use crate::opener;
 use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
+use crate::programs::{self, Program};
 use crate::tab::Tab;
 use files::{Choice, Clip, Dialog};
 
@@ -72,6 +74,7 @@ enum Command {
     Leave,
     Quit,
     Open,
+    OpenWith,
     Copy,
     Cut,
     Paste,
@@ -107,6 +110,7 @@ fn command(code: KeyCode, held: Modifiers, in_text: bool) -> Option<Command> {
         KeyCode::Digit1 if primary => Command::Sort(Key::Name),
         KeyCode::Digit2 if primary => Command::Sort(Key::Size),
         KeyCode::Digit3 if primary => Command::Sort(Key::Modified),
+        KeyCode::Enter | KeyCode::NumpadEnter if primary && !in_text => Command::OpenWith,
         // In a field these are about its text, or will be.
         KeyCode::C if primary && !in_text => Command::Copy,
         KeyCode::X if primary && !in_text => Command::Cut,
@@ -131,6 +135,9 @@ fn command(code: KeyCode, held: Modifiers, in_text: bool) -> Option<Command> {
         _ => return None,
     })
 }
+
+/// Files, and the programs there are to open them with.
+type Offer = (Vec<PathBuf>, io::Result<Option<Vec<Program>>>);
 
 /// One pane's widgets.
 #[derive(Clone, Copy)]
@@ -191,8 +198,11 @@ pub struct App {
     /// What the drives say of the room they have left.
     room: Receiver<(PathBuf, u64)>,
     /// What opens files, and what it says of those it could not.
-    opener: fn(Vec<PathBuf>, Sender<String>),
+    opener: fn(Vec<PathBuf>, Option<Program>, Sender<String>),
     unopened: (Sender<String>, Receiver<String>),
+    /// What finds the programs to choose among, and what it is finding.
+    finder: fn(&[PathBuf]) -> io::Result<Option<Vec<Program>>>,
+    offer: Option<Receiver<Offer>>,
     side: NodeId,
     sidebar: NodeId,
     status: NodeId,
@@ -289,6 +299,8 @@ impl App {
             room: channel().1,
             opener: opener::open,
             unopened: channel(),
+            finder: programs::find,
+            offer: None,
             side,
             sidebar,
             status,
@@ -326,9 +338,10 @@ impl App {
         &self.title
     }
 
-    /// Whether a folder is still being read.
+    /// Whether a folder is still being read, or programs looked for.
     pub fn is_loading(&self) -> bool {
-        self.panes.iter().flat_map(|p| &p.tabs).any(Tab::is_loading)
+        let mut tabs = self.panes.iter().flat_map(|p| &p.tabs);
+        self.offer.is_some() || tabs.any(Tab::is_loading)
     }
 
     fn is_split(&self) -> bool {
@@ -739,6 +752,7 @@ impl App {
             self.notice = Some((Role::Error, problem));
             self.show_status();
         }
+        self.hear_offer();
         let mut told = false;
         for (dir, free) in self.room.try_iter() {
             for place in self.places.iter_mut().filter(|p| p.dir == dir) {
@@ -910,8 +924,6 @@ impl App {
     /// Goes into the folder on this row, or opens the file on it, and any other
     /// files marked with it.
     fn open(&mut self, index: usize, row: usize) {
-        /// More than this is a slip of the hand.
-        const MOST: usize = 20;
         let tab = self.panes[index].tab();
         let Some(entry) = tab.entry(row) else {
             return;
@@ -931,17 +943,8 @@ impl App {
             .filter(|e| !e.folder)
             .map(|e| tab.dir.join(&e.name))
             .collect();
-        let said = match &files[..] {
-            [one] => format!("Opening {}…", files::short(&folder::name_of(one))),
-            some if some.len() > MOST => format!(
-                "That is {}. Skuff opens {MOST} at a time at most",
-                files::count(some.len())
-            ),
-            some => format!("Opening {}…", files::count(some.len())),
-        };
-        self.notice = Some((Role::BaseContent, said));
-        if files.len() <= MOST {
-            (self.opener)(files, self.unopened.0.clone());
+        if self.few_enough(&files) {
+            self.open_files(files, None);
         }
     }
 

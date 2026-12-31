@@ -33,6 +33,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "alpymist-core"
+version = "0.8.0"
+source = "git+https://github.com/bisand/alpymist#6d0d254f1d3c460ad58fd5cf56643df3a1224d01"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "alpymist-theme"
 version = "0.8.0"
 source = "git+https://github.com/bisand/alpymist#6d0d254f1d3c460ad58fd5cf56643df3a1224d01"
@@ -862,7 +870,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1487,6 +1495,7 @@ dependencies = [
 name = "skuff"
 version = "0.1.0"
 dependencies = [
+ "alpymist-core",
  "alpymist-theme",
  "chrono",
  "denise",

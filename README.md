@@ -9,7 +9,7 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
 - Type to filter; sort by name, size or date
-- Opens files in the program your desktop has for them
+- Opens files in the program your desktop has for them, or in another you choose
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
 - Nothing is written over: a name that is taken is asked about, and what is
@@ -38,7 +38,7 @@ adding one.
 ## What it does not do
 
 - On a bare screen, with no desktop, there is nothing to open files with
-- A program that runs in a terminal opens files only if GIO knows your terminal; it does not know foot
+- *Open with…* does not change which program is the usual one
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*; on Windows not at all yet
 - Copies keep permissions and times, but not extended attributes
@@ -47,7 +47,7 @@ adding one.
 
 ## What comes next
 
-1. The desktop: choosing the program to open with, the file clipboard, dragging
+1. The desktop: the file clipboard, dragging
 2. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
 
 ## Where things are
@@ -58,6 +58,7 @@ adding one.
 | `src/tab.rs` | One tab: its history and its background reading |
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
 | `src/opener.rs` | Opening files in other programs |
+| `src/programs.rs` | Which programs there are to open a file with |
 | `src/trash.rs` | The trash |
 | `src/places.rs` | The side bar |
 | `src/crumbs.rs` | The path bar |
