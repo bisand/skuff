@@ -79,10 +79,10 @@ impl Hand {
 fn the_keyboard_alone_gets_there_and_back() {
     let scratch = Scratch::new("keys");
     let mut hand = Hand::at(&scratch);
-    assert_eq!(hand.rows(), ["one/", "two/", "note.txt"]);
+    assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
     hand.key(KeyCode::Enter, Modifiers::NONE);
     assert_eq!(hand.dir(), scratch.0.join("one"));
-    assert_eq!(hand.rows(), ["deep/"]);
+    assert_eq!(hand.rows(), ["deep"]);
     hand.key(KeyCode::Backspace, Modifiers::NONE);
     assert_eq!(hand.dir(), scratch.0);
     hand.key(KeyCode::ArrowDown, Modifiers::NONE);
@@ -103,11 +103,11 @@ fn typing_at_the_list_filters_it_and_escape_brings_it_back() {
     let scratch = Scratch::new("filter");
     let mut hand = Hand::at(&scratch);
     hand.give(&[InputEvent::Text { ch: 't' }, InputEvent::Text { ch: 'w' }]);
-    assert_eq!(hand.rows(), ["two/"]);
+    assert_eq!(hand.rows(), ["two"]);
     // Backspace is the field's while it is being typed in.
     hand.key(KeyCode::Backspace, Modifiers::NONE);
     assert_eq!(hand.dir(), scratch.0);
-    assert_eq!(hand.rows(), ["two/", "note.txt"]);
+    assert_eq!(hand.rows(), ["two", "note.txt"]);
     hand.key(KeyCode::Escape, Modifiers::NONE);
     assert_eq!(hand.rows().len(), 3);
     hand.give(&[InputEvent::Text { ch: 'w' }]);
@@ -148,7 +148,7 @@ fn two_panes_go_their_own_ways_and_closing_keeps_the_one_in_use() {
     hand.key(KeyCode::F3, Modifiers::NONE);
     assert!(!hand.app.is_split());
     assert_eq!(hand.dir(), scratch.0.join("one"));
-    assert_eq!(hand.rows(), ["deep/"]);
+    assert_eq!(hand.rows(), ["deep"]);
 }
 
 #[test]
@@ -157,8 +157,8 @@ fn a_pressed_title_sorts_and_a_double_click_opens() {
     let mut hand = Hand::at(&scratch);
     let table = hand.app.ui.bounds(hand.app.panes[0].nodes.table).unwrap();
     hand.click(Point::new(table.x + 20, table.y + 5));
-    assert_eq!(hand.rows(), ["two/", "one/", "note.txt"]);
-    let first = Point::new(table.x + 20, table.y + 28 + 5);
+    assert_eq!(hand.rows(), ["two", "one", "note.txt"]);
+    let first = Point::new(table.x + 20, table.y + 32 + 5);
     let [down, up] =
         [ElementState::Down, ElementState::Up].map(|state| InputEvent::PointerButton {
             button: PointerButton::Left,
@@ -274,7 +274,7 @@ fn a_new_folder_and_a_rename_are_typed_chosen_and_undone() {
     }
     hand.key(KeyCode::Enter, NONE);
     hand.work();
-    assert_eq!(hand.rows(), ["a/", "one/", "two/", "note.txt"]);
+    assert_eq!(hand.rows(), ["a", "one", "two", "note.txt"]);
     assert_eq!(hand.marked(), ["a"]);
 
     hand.key(KeyCode::End, NONE);
@@ -288,7 +288,7 @@ fn a_new_folder_and_a_rename_are_typed_chosen_and_undone() {
         hand.key(KeyCode::Z, Modifiers::CTRL);
         hand.work();
     }
-    assert_eq!(hand.rows(), ["one/", "two/", "note.txt"]);
+    assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
     // And Escape is a way out of asking.
     hand.key(KeyCode::F2, NONE);
     hand.type_in("gone");
@@ -325,7 +325,7 @@ fn several_are_cut_pasted_and_asked_about_once() {
     hand.key(KeyCode::Enter, NONE);
     hand.work();
     assert!(!hand.app.is_working());
-    assert_eq!(hand.rows(), ["one/", "note.txt"]);
+    assert_eq!(hand.rows(), ["one", "note.txt"]);
     assert!(scratch.0.join("two/one/deep").is_dir());
     assert!(!scratch.0.join("one").exists());
     let text = |path: &str| std::fs::read_to_string(scratch.0.join(path)).unwrap();
@@ -342,7 +342,7 @@ fn the_trash_gives_back_and_deleting_asks_first() {
     hand.key(KeyCode::ArrowDown, NONE);
     hand.key(KeyCode::Delete, NONE);
     hand.work();
-    assert_eq!(hand.rows(), ["one/", "note.txt"]);
+    assert_eq!(hand.rows(), ["one", "note.txt"]);
     assert_eq!(hand.marked(), ["note.txt"], "where the hand was");
     hand.key(KeyCode::Z, Modifiers::CTRL);
     hand.work();
@@ -356,7 +356,7 @@ fn the_trash_gives_back_and_deleting_asks_first() {
     hand.key(KeyCode::Tab, NONE);
     hand.key(KeyCode::Enter, NONE);
     hand.work();
-    assert_eq!(hand.rows(), ["one/", "note.txt"]);
+    assert_eq!(hand.rows(), ["one", "note.txt"]);
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn the_other_pane_and_the_menu_reach_the_same_things() {
             modifiers: NONE,
         })
     };
-    hand.give(&secondary(28 + 5));
+    hand.give(&secondary(32 + 5));
     assert_eq!(hand.marked(), ["one"]);
     assert!(hand.app.ui.popup_open());
     hand.key(KeyCode::ArrowUp, NONE);
@@ -451,4 +451,105 @@ fn quitting_in_the_middle_asks_and_leaves_nothing_half_done() {
     hand.key(KeyCode::Enter, NONE);
     assert!(hand.app.quit);
     assert!(!scratch.0.join("note 2.txt").exists());
+}
+// — how it looks —
+
+#[test]
+fn a_step_of_the_path_goes_there_and_beside_them_it_is_typed() {
+    let scratch = Scratch::new("crumbs");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::Enter, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.dir(), scratch.0.join("one/deep"));
+    let nodes = hand.app.panes[0].nodes;
+    let steps = steps(&hand.dir(), places::home().as_deref()).len();
+    hand.app.on(Message::Step(0, Some(steps - 2)));
+    hand.settle();
+    assert_eq!(hand.dir(), scratch.0.join("one"));
+
+    // A short way, so that there is room beside it.
+    hand.app.panes[0].tab().go("/".into());
+    hand.settle();
+    let bar = hand.app.ui.bounds(nodes.crumbs).unwrap();
+    hand.click(Point::new(bar.right() - 4, bar.y + bar.height / 2));
+    assert_eq!(hand.app.ui.focused(), Some(nodes.path));
+    assert!(!hand.app.ui.visible(nodes.crumbs));
+    hand.type_in("nonsense");
+    hand.key(KeyCode::Escape, NONE);
+    assert!(hand.app.ui.visible(nodes.crumbs) && !hand.app.ui.visible(nodes.path));
+
+    hand.key(KeyCode::L, Modifiers::CTRL);
+    hand.type_in(&scratch.0.to_string_lossy());
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.dir(), scratch.0, "typed over all that was there");
+    assert!(hand.app.ui.visible(nodes.crumbs));
+}
+
+#[test]
+fn the_steps_start_at_home_or_at_the_top() {
+    let names = |dir: &str| {
+        let steps = steps(Path::new(dir), Some(Path::new("/home/ola")));
+        assert_eq!(steps.last().unwrap().1, Path::new(dir));
+        steps.into_iter().map(|s| s.0).collect::<Vec<_>>()
+    };
+    assert_eq!(names("/home/ola/Bilder/2026"), ["Home", "Bilder", "2026"]);
+    assert_eq!(names("/home/ola"), ["Home"]);
+    assert_eq!(names("/home/olav"), ["/", "home", "olav"]);
+    assert_eq!(names("/"), ["/"]);
+}
+
+#[test]
+fn a_grid_is_gone_about_in_four_directions_and_stays_a_grid() {
+    let scratch = Scratch::new("grid");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::G, Modifiers::CTRL);
+    hand.key(KeyCode::ArrowRight, NONE);
+    assert_eq!(hand.marked(), ["two"]);
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.dir(), scratch.0.join("two"));
+    hand.key(KeyCode::Backspace, NONE);
+    let table = hand.app.ui.bounds(hand.app.panes[0].nodes.table).unwrap();
+    hand.click(Point::new(table.x + 20, table.y + 32 + 40));
+    assert_eq!(hand.marked(), ["one"]);
+    // To the right of the last, on the same line as it.
+    hand.click(Point::new(table.right() - 20, table.y + 32 + 40));
+    assert_eq!(hand.marked(), [""; 0]);
+    hand.key(KeyCode::T, Modifiers::CTRL);
+    assert!(hand.app.panes[0].tab().view.grid, "in a new tab too");
+}
+
+#[test]
+fn a_list_with_nothing_in_it_says_why() {
+    let scratch = Scratch::new("empty");
+    let mut hand = Hand::at(&scratch);
+    let said = |hand: &Hand| {
+        let label: &Label = hand.app.ui.widget(hand.app.panes[0].nodes.empty).unwrap();
+        label.text().to_owned()
+    };
+    assert_eq!(said(&hand), "");
+    hand.type_in("zzz");
+    assert!(said(&hand).contains("name"), "{}", said(&hand));
+    hand.key(KeyCode::Escape, NONE);
+    hand.key(KeyCode::ArrowDown, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(said(&hand), "This folder is empty");
+}
+
+#[test]
+fn the_side_bar_s_headings_go_nowhere_and_its_places_do() {
+    let scratch = Scratch::new("side");
+    let mut hand = Hand::at(&scratch);
+    let first = hand.app.rows.iter().position(Option::is_some).unwrap();
+    assert_eq!(first, 1, "under a heading");
+    let list = hand.app.ui.bounds(hand.app.sidebar).unwrap();
+    let theme = *hand.app.ui.theme();
+    let sidebar: &List<Message> = hand.app.ui.widget(hand.app.sidebar).unwrap();
+    let row = sidebar.row_height(&theme);
+    hand.click(Point::new(list.x + 40, list.y + row / 2));
+    assert_eq!(hand.dir(), scratch.0);
+    let system = hand.app.places.iter().position(|p| p.drive).unwrap();
+    let system = hand.app.rows.iter().position(|&at| at == Some(system));
+    let y = list.y + row * system.unwrap() as i32 + row / 2;
+    hand.click(Point::new(list.x + 40, y));
+    assert_eq!(hand.dir().parent(), None);
 }

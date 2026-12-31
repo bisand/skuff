@@ -6,7 +6,9 @@
 mod app;
 #[cfg(all(feature = "console", target_os = "linux"))]
 mod console;
+mod crumbs;
 mod folder;
+mod icons;
 mod ops;
 mod places;
 mod tab;
@@ -42,6 +44,7 @@ Shows FOLDER, or the home folder.
   F3, F6                two panes, the other pane
   Ctrl+1, 2, 3          sort by name, size, date; again to turn it round
   Ctrl+H                show hidden files
+  Ctrl+G                a grid, or a list
   F5                    read the folder again
   Ctrl+Q                quit
 
@@ -123,7 +126,7 @@ impl Start {
 /// A plain sans-serif on systems that do not have the theme's: DejaVu,
 /// Liberation or Noto where Alpine, Debian, Arch and Fedora keep them, and
 /// what macOS and Windows come with.
-const FACES: [&str; 11] = [
+const FACES: [&str; 12] = [
     "/usr/share/fonts/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -132,6 +135,7 @@ const FACES: [&str; 11] = [
     "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+    "/System/Library/Fonts/SFNS.ttf",
     "/System/Library/Fonts/Supplemental/Arial.ttf",
     "/Library/Fonts/Arial.ttf",
     "C:\\Windows\\Fonts\\segoeui.ttf",
@@ -162,6 +166,9 @@ fn draw_once(start: Start, file: &std::path::Path) -> std::io::Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(5));
         app.update(&[], 0);
     }
+    // The drives say how full they are at once, or are not worth waiting for.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    app.update(&[], 0);
     let mut pixels = vec![0u32; size.width as usize * size.height as usize];
     let mut frame = denise::Frame::new(
         &mut pixels,

@@ -6,27 +6,27 @@
 mod files;
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 
-use denise::icon::{Icon, Shape};
+use denise::icon::Icon;
 use denise::{
     ElementState, InputEvent, KeyCode, Modifiers, PointerButton, Rect, Role, Size, Theme,
 };
 use denise_text::{GlyphSource, TextStyle};
 use denise_ui::widgets::{
-    Align, Button, Column, Label, List, MenuEvent, Progress, SortOrder, Table, TextInput,
+    Align, Button, Column, Label, List, ListItem, MenuEvent, Panel, Progress, SortOrder, Table,
+    TextInput,
 };
 use denise_ui::{NodeId, TabEvent, Tabs, Ui};
 
+use crate::crumbs::Crumbs;
 use crate::folder::{self, Key};
+use crate::icons;
 use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
 use crate::tab::Tab;
 use files::{Choice, Clip, Dialog};
-
-static BACK: Icon = Icon::new(&[Shape::fore(&[(70, 15), (70, 85), (25, 50)])]);
-static FORWARD: Icon = Icon::new(&[Shape::fore(&[(30, 15), (75, 50), (30, 85)])]);
-static UP: Icon = Icon::new(&[Shape::fore(&[(15, 70), (50, 25), (85, 70)])]);
 
 /// What the widgets say. The first number is the pane: 0 or 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,10 @@ pub enum Message {
     Back(usize),
     Forward(usize),
     Up(usize),
+    /// A step of the way here, or the space beside them.
+    Step(usize, Option<usize>),
+    Grid(usize),
+    Main(usize),
     PathEntered(usize),
     FilterEntered(usize),
     Menu(MenuEvent),
@@ -56,6 +60,7 @@ enum Command {
     Path,
     Filter,
     Hidden,
+    Grid,
     Panes,
     OtherPane,
     Again,
@@ -95,6 +100,7 @@ fn command(code: KeyCode, held: Modifiers, in_text: bool) -> Option<Command> {
         KeyCode::L if primary => Command::Path,
         KeyCode::F if primary => Command::Filter,
         KeyCode::H if ctrl => Command::Hidden,
+        KeyCode::G if primary => Command::Grid,
         KeyCode::R if primary => Command::Again,
         KeyCode::Q if primary => Command::Quit,
         KeyCode::Digit1 if primary => Command::Sort(Key::Name),
@@ -132,21 +138,31 @@ struct Nodes {
     back: NodeId,
     forward: NodeId,
     up: NodeId,
+    /// The way here, and the field that takes its place to type another.
+    crumbs: NodeId,
     path: NodeId,
     filter: NodeId,
+    grid: NodeId,
+    menu: NodeId,
     table: NodeId,
+    /// Said in the middle of a list with nothing in it.
+    empty: NodeId,
 }
 
 impl Nodes {
-    const fn all(&self) -> [NodeId; 7] {
+    const fn all(&self) -> [NodeId; 11] {
         [
             self.tabs,
             self.back,
             self.forward,
             self.up,
+            self.crumbs,
             self.path,
             self.filter,
+            self.grid,
+            self.menu,
             self.table,
+            self.empty,
         ]
     }
 }
@@ -169,6 +185,11 @@ pub struct App {
     /// The pane keys and places act on.
     active: usize,
     places: Vec<Place>,
+    /// The place on each row of the side bar; the headings have none.
+    rows: Vec<Option<usize>>,
+    /// What the drives say of the room they have left.
+    room: Receiver<(PathBuf, u64)>,
+    side: NodeId,
     sidebar: NodeId,
     status: NodeId,
     /// How far a job has come, and the button that stops it.
@@ -202,13 +223,19 @@ impl App {
         let mut ui = Ui::new(size, theme.scaled(scale));
         let root = ui.root();
         let nowhere = Rect::new(0, 0, 0, 0);
-        let places = places::all();
-        let sidebar = List::inert(places.iter().map(|p| p.label.clone()))
+        const HERE: &str = "the root takes children";
+        // More places than there is room for can be scrolled to.
+        let side = Panel::filled(Role::Base200);
+        let side = ui.add(root, side, nowhere).expect(HERE);
+        ui.set_scrollable(side, true);
+        let sidebar = List::inert([""; 0])
             .on_activate(Message::Place)
-            .activate_on_click();
+            .activate_on_click()
+            .soft(Role::Base200);
+        let sidebar = ui.add(side, sidebar, nowhere).expect(HERE);
         let mut add = |widget: Added| {
             let id = match widget {
-                Added::List(w) => ui.add(root, w, nowhere),
+                Added::Crumbs(w) => ui.add(root, w, nowhere),
                 Added::Tabs(w) => ui.add(root, w, nowhere),
                 Added::Button(w) => ui.add(root, w, nowhere),
                 Added::Input(w) => ui.add(root, w, nowhere),
@@ -217,9 +244,8 @@ impl App {
                 Added::Progress(w) => ui.add(root, w, nowhere),
             };
             // `add` refuses only a parent that is gone, and the root never is.
-            id.expect("the root takes children")
+            id.expect(HERE)
         };
-        let sidebar = add(Added::List(sidebar));
         let panes = vec![
             Pane {
                 tabs: vec![Tab::new(start.to_path_buf())],
@@ -244,6 +270,8 @@ impl App {
                 (pane.nodes.back, "Back (Alt+Left)"),
                 (pane.nodes.forward, "Forward (Alt+Right)"),
                 (pane.nodes.up, "Up (Backspace)"),
+                (pane.nodes.grid, "Grid or list (Ctrl+G)"),
+                (pane.nodes.menu, "Menu"),
             ] {
                 ui.set_tooltip(id, tip);
             }
@@ -252,7 +280,10 @@ impl App {
             ui,
             panes,
             active: 0,
-            places,
+            places: Vec::new(),
+            rows: Vec::new(),
+            room: channel().1,
+            side,
             sidebar,
             status,
             bar,
@@ -272,6 +303,7 @@ impl App {
             title: String::new(),
             quit: false,
         };
+        app.look_for_places();
         app.lay_out();
         app.focus_table();
         app
@@ -315,16 +347,21 @@ impl App {
         let (width, height) = (self.size.width as i32, self.size.height as i32);
 
         // The places give way before the folder does.
-        let side = if width >= em * 45 { em * 11 } else { 0 };
+        let side = if width >= em * 45 { em * 16 } else { 0 };
         let floor = (height - row).max(0);
-        self.ui.set_visible(self.sidebar, side > 0);
-        self.ui.set_layout(
-            self.sidebar,
-            Rect::new(gap, gap, (side - gap).max(0), (floor - gap).max(0)),
-        );
+        self.ui.set_visible(self.side, side > 0);
+        let card = Rect::new(gap, gap, side - gap, (height - gap * 2).max(0));
+        self.ui.set_layout(self.side, card);
+        let theme = *self.ui.theme();
+        let mut tall = 0;
         if let Some(list) = self.ui.widget_mut::<List<Message>>(self.sidebar) {
             list.set_style(style);
+            tall = list.preferred_height(&theme);
         }
+        self.ui.set_layout(
+            self.sidebar,
+            Rect::new(gap / 2, gap / 2, (side - gap * 2).max(0), tall),
+        );
         if let Some(label) = self.ui.widget_mut::<Label>(self.status) {
             label.set_style(style);
         }
@@ -340,27 +377,52 @@ impl App {
             }
             let x = side + gap + (pane_width + gap) * index as i32;
             let right = x + pane_width;
-            let filter = (pane_width / 4).min(em * 12);
-            let bar = gap + row + gap;
+            // One tab is nothing to choose between. Both panes have them if
+            // one does, so that their lists begin at the same height.
+            let tabs = if self.panes.iter().any(|p| p.tabs.len() > 1) {
+                row + gap
+            } else {
+                0
+            };
+            let bar = gap + tabs;
             let list = bar + row + gap;
-            let button = |n: i32| x + (row + gap / 2) * n;
-            for (id, x, y, width, height) in [
-                (nodes.tabs, x, gap, pane_width, row),
-                (nodes.back, button(0), bar, row, row),
-                (nodes.forward, button(1), bar, row, row),
-                (nodes.up, button(2), bar, row, row),
-                (
-                    nodes.path,
-                    button(3),
-                    bar,
-                    right - filter - gap - button(3),
-                    row,
-                ),
-                (nodes.filter, right - filter, bar, filter, row),
-                (nodes.table, x, list, pane_width, floor - list),
+            let step = row + gap / 2;
+            // A narrow pane is for the path; the menu has the rest.
+            let roomy = pane_width >= em * 28;
+            let filter = (pane_width / 4).min(em * 12);
+            let menu = right - row;
+            let grid = if roomy { menu - step } else { menu };
+            let filter_x = grid - gap - filter;
+            let up = x + if roomy { step * 2 } else { step };
+            let path = up + row + gap;
+            let path = Rect::new(path, bar, filter_x - gap - path, row);
+            let table = Rect::new(x, list, pane_width, floor - list);
+            for (id, at) in [
+                (nodes.tabs, Rect::new(x, gap, pane_width, row)),
+                (nodes.back, Rect::new(x, bar, row, row)),
+                (nodes.forward, Rect::new(x + step, bar, row, row)),
+                (nodes.up, Rect::new(up, bar, row, row)),
+                (nodes.crumbs, path),
+                (nodes.path, path),
+                (nodes.filter, Rect::new(filter_x, bar, filter, row)),
+                (nodes.grid, Rect::new(grid, bar, row, row)),
+                (nodes.menu, Rect::new(menu, bar, row, row)),
+                (nodes.table, table),
+                (nodes.empty, Rect::new(x, list + row * 3, pane_width, row)),
             ] {
-                self.ui
-                    .set_layout(id, Rect::new(x, y, width.max(0), height.max(0)));
+                let (width, height) = (at.width.max(0), at.height.max(0));
+                self.ui.set_layout(id, Rect::new(at.x, at.y, width, height));
+            }
+            let shown = index == 0 || split;
+            self.ui.set_visible(nodes.tabs, shown && tabs > 0);
+            self.ui.set_visible(nodes.forward, shown && roomy);
+            self.ui.set_visible(nodes.grid, shown && roomy);
+            self.ui.set_visible(nodes.path, false);
+            if let Some(crumbs) = self.ui.widget_mut::<Crumbs<Message>>(nodes.crumbs) {
+                crumbs.set_style(style);
+            }
+            if let Some(empty) = self.ui.widget_mut::<Label>(nodes.empty) {
+                empty.set_style(style);
             }
 
             if let Some(tabs) = self.ui.widget_mut::<Tabs<Message>>(nodes.tabs) {
@@ -374,15 +436,15 @@ impl App {
             // A narrow pane is for names: the date goes first, then the size.
             let mut columns = vec![Column::flex("Name")];
             if pane_width >= em * 22 {
-                columns.push(Column::new("Size", em * 5).align_end());
+                columns.push(Column::new("Size", em * 5).align_end().muted());
             }
             if pane_width >= em * 34 {
-                columns.push(Column::new("Modified", em * 10));
+                columns.push(Column::new("Modified", em * 10).align_end().muted());
             }
             if let Some(table) = self.ui.widget_mut::<Table<Message>>(nodes.table) {
                 *table = table_of(index, columns)
                     .with_style(style)
-                    .with_row_height(em * 7 / 4);
+                    .with_row_height(row);
             }
             if index == 0 || split {
                 self.show(index);
@@ -396,6 +458,7 @@ impl App {
     fn show(&mut self, index: usize) {
         let pane = &self.panes[index];
         let nodes = pane.nodes;
+        let em = u32::from(self.style().size_px);
         let labels: Vec<String> = pane.tabs.iter().map(Tab::title).collect();
         let current = pane.current;
         let tab = &pane.tabs[current];
@@ -407,6 +470,31 @@ impl App {
         self.ui.set_enabled(nodes.back, tab.can_go_back());
         self.ui.set_enabled(nodes.forward, tab.can_go_forward());
         self.ui.set_enabled(nodes.up, tab.dir.parent().is_some());
+        let steps = steps(&tab.dir, places::home().as_deref());
+        if let Some(crumbs) = self.ui.widget_mut::<Crumbs<Message>>(nodes.crumbs) {
+            crumbs.set_steps(steps.into_iter().map(|(name, _)| name).collect());
+        }
+        if let Some(button) = self.ui.widget_mut::<Button<Message>>(nodes.grid) {
+            // What pressing it gives.
+            button.set_icon(Some(if tab.view.grid {
+                &icons::LIST
+            } else {
+                &icons::GRID
+            }));
+        }
+        let hidden = tab.entries.iter().filter(|e| e.hidden).count();
+        let nothing = if !tab.shown.is_empty() || tab.is_loading() {
+            String::new()
+        } else if !tab.view.filter.is_empty() {
+            "Nothing here has that in its name".into()
+        } else if hidden > 0 {
+            format!("Nothing but {hidden} hidden here (Ctrl+H shows them)")
+        } else {
+            "This folder is empty".into()
+        };
+        if let Some(empty) = self.ui.widget_mut::<Label>(nodes.empty) {
+            empty.set_text(nothing);
+        }
         let path = tab.dir.to_string_lossy();
         for (id, text) in [
             (nodes.path, path.as_ref()),
@@ -423,7 +511,10 @@ impl App {
             }
         }
         if let Some(table) = self.ui.widget_mut::<Table<Message>>(nodes.table) {
-            table.set_rows(tab.shown.iter().map(|&i| cells(&tab.entries[i])));
+            let shown = || tab.shown.iter().map(|&i| &tab.entries[i]);
+            table.set_rows(shown().map(cells));
+            table.set_icons(shown().map(icons::of));
+            table.set_tiles(tab.view.grid.then(|| Size::new(em * 7, em * 7)));
             let column = Key::ALL.iter().position(|&k| k == tab.view.key);
             let order = if tab.view.descending {
                 SortOrder::Descending
@@ -444,13 +535,58 @@ impl App {
         let Some(row) = pane.tab().selected else {
             return;
         };
-        let height = self.ui.layout(id).map_or(0, |r| r.height);
+        let Some(bounds) = self.ui.layout(id) else {
+            return;
+        };
         let theme = *self.ui.theme();
         if let Some(table) = self.ui.widget_mut::<Table<Message>>(id) {
-            let fits = table.visible_rows(&theme, height).max(1);
-            let first = table.scroll().clamp((row + 1).saturating_sub(fits), row);
-            table.set_scroll(first);
-            pane.tab().scroll = first;
+            table.reveal(row, &theme, bounds);
+            pane.tab().scroll = table.scroll();
+        }
+    }
+
+    /// Reads the places anew, and asks the drives how full they are.
+    fn look_for_places(&mut self) {
+        self.places = places::all();
+        self.room = places::measure(&self.places);
+        self.show_places();
+    }
+
+    fn show_places(&mut self) {
+        let mut items = Vec::new();
+        self.rows.clear();
+        for (heading, drive) in [("Places", false), ("Drives", true)] {
+            let places = self.places.iter().enumerate();
+            for (n, (at, place)) in places.filter(|(_, p)| p.drive == drive).enumerate() {
+                if n == 0 {
+                    items.push(ListItem::new(heading).disabled());
+                    self.rows.push(None);
+                }
+                let free = place.free.map(|n| format!("{} free", folder::size(n)));
+                let item = ListItem::new(place.label.clone()).with_leading_icon(place.icon);
+                items.push(item.with_trailing(free.unwrap_or_default()));
+                self.rows.push(Some(at));
+            }
+        }
+        if let Some(list) = self.ui.widget_mut::<List<Message>>(self.sidebar) {
+            list.set_items(items);
+        }
+    }
+
+    /// The path is a field only while it is being typed in.
+    fn show_crumbs(&mut self) {
+        for index in 0..self.panes.len() {
+            let Nodes { path, crumbs, .. } = self.panes[index].nodes;
+            if self.panes[index].tabs.is_empty()
+                || self.ui.visible(crumbs)
+                || self.ui.focused() == Some(path)
+            {
+                continue;
+            }
+            self.ui.set_visible(path, false);
+            self.ui.set_visible(crumbs, true);
+            // Whatever was typed and not gone to is forgotten.
+            self.show(index);
         }
     }
 
@@ -502,6 +638,7 @@ impl App {
         }
         let tab = self.panes[self.active].tab();
         let here = self.places.iter().position(|p| p.dir == tab.dir);
+        let here = self.rows.iter().position(|&at| at.is_some() && at == here);
         if let Some(list) = self.ui.widget_mut::<List<Message>>(self.sidebar) {
             list.set_selected(here);
         }
@@ -577,6 +714,7 @@ impl App {
         }
         self.ui.tick(now_ms);
         self.settle();
+        self.show_crumbs();
 
         for index in 0..self.panes.len() {
             let current = self.panes[index].current;
@@ -590,6 +728,17 @@ impl App {
                 }
                 self.show_status();
             }
+        }
+        let mut told = false;
+        for (dir, free) in self.room.try_iter() {
+            for place in self.places.iter_mut().filter(|p| p.dir == dir) {
+                place.free = Some(free);
+                told = true;
+            }
+        }
+        if told {
+            self.show_places();
+            self.show_status();
         }
         self.hear(now_ms);
         // A list that was empty may have rows now, and can be typed at.
@@ -675,7 +824,8 @@ impl App {
         self.notice = None;
         match message {
             Message::Place(at) => {
-                if let Some(place) = self.places.get(at) {
+                let place = self.rows.get(at).copied().flatten();
+                if let Some(place) = place.and_then(|at| self.places.get(at)) {
                     let dir = place.dir.clone();
                     self.panes[self.active].tab().go(dir);
                     self.focus_table();
@@ -700,6 +850,26 @@ impl App {
             Message::Back(index) => self.panes[index].tab().back(),
             Message::Forward(index) => self.panes[index].tab().forward(),
             Message::Up(index) => self.panes[index].tab().up(),
+            Message::Step(index, step) => {
+                self.active = index;
+                let tab = self.panes[index].tab();
+                let mut steps = steps(&tab.dir, places::home().as_deref());
+                match step {
+                    Some(at) if at < steps.len() => {
+                        tab.go(steps.swap_remove(at).1);
+                        self.focus_table();
+                    }
+                    _ => self.run(Command::Path),
+                }
+            }
+            Message::Grid(index) => {
+                self.active = index;
+                self.run(Command::Grid);
+            }
+            Message::Main(index) => {
+                self.active = index;
+                self.open_main_menu(index);
+            }
             Message::PathEntered(index) => {
                 let typed = self
                     .ui
@@ -749,6 +919,9 @@ impl App {
                 if pane.current > at || pane.current == pane.tabs.len() {
                     pane.current -= 1;
                 }
+                if pane.tabs.len() == 1 {
+                    self.lay_out();
+                }
             }
             TabEvent::Moved { from, to } if from.max(to) < pane.tabs.len() => {
                 let tab = pane.tabs.remove(from);
@@ -772,9 +945,10 @@ impl App {
         let (count, current, nodes) = (pane.tabs.len(), pane.current, pane.nodes);
         match command {
             Command::NewTab => {
-                let tab = Tab::new(pane.tab().dir.clone());
+                let tab = pane.tab().beside();
                 pane.tabs.insert(current + 1, tab);
                 pane.current += 1;
+                self.lay_out();
                 self.changed();
                 self.focus_table();
             }
@@ -794,6 +968,10 @@ impl App {
                 } else {
                     nodes.filter
                 };
+                if command == Command::Path {
+                    self.ui.set_visible(nodes.crumbs, false);
+                    self.ui.set_visible(nodes.path, true);
+                }
                 self.ui.focus(Some(id));
                 if let Some(input) = self.ui.widget_mut::<TextInput<Message>>(id) {
                     input.select_all();
@@ -801,6 +979,10 @@ impl App {
             }
             Command::Hidden => {
                 pane.tab().review(|view| view.hidden = !view.hidden);
+                self.changed();
+            }
+            Command::Grid => {
+                pane.tab().review(|view| view.grid = !view.grid);
                 self.changed();
             }
             Command::Sort(key) => {
@@ -819,8 +1001,8 @@ impl App {
                     self.panes[1].current = 0;
                     self.active = 0;
                 } else {
-                    let dir = pane.tab().dir.clone();
-                    self.panes[1].tabs.push(Tab::new(dir));
+                    let tab = pane.tab().beside();
+                    self.panes[1].tabs.push(tab);
                     self.active = 1;
                 }
                 self.lay_out();
@@ -835,11 +1017,8 @@ impl App {
             Command::Again => {
                 pane.tab().again();
                 // A drive may have come or gone as well.
-                self.places = places::all();
-                let labels: Vec<String> = self.places.iter().map(|p| p.label.clone()).collect();
-                if let Some(list) = self.ui.widget_mut::<List<Message>>(self.sidebar) {
-                    list.set_items(labels);
-                }
+                self.look_for_places();
+                self.lay_out();
             }
             Command::Back => pane.tab().back(),
             Command::Forward => pane.tab().forward(),
@@ -879,14 +1058,31 @@ fn entered(typed: &str, here: &Path, home: Option<PathBuf>) -> PathBuf {
     }
 }
 
+/// The way to `dir`, a step at a time, with what each is called: from the home
+/// folder where that is on the way, and otherwise from the top.
+fn steps(dir: &Path, home: Option<&Path>) -> Vec<(String, PathBuf)> {
+    let from_home = home.filter(|home| dir.starts_with(home));
+    let mut steps = Vec::new();
+    for at in dir.ancestors() {
+        let name = match at.components().next_back() {
+            _ if Some(at) == from_home => "Home".into(),
+            // `C:\\` has two parts, and is one place.
+            Some(Component::Prefix(_)) | None => continue,
+            Some(Component::RootDir) => at.to_string_lossy().into_owned(),
+            Some(part) => part.as_os_str().to_string_lossy().into_owned(),
+        };
+        steps.push((folder::printable(&name), at.to_path_buf()));
+        if Some(at) == from_home {
+            break;
+        }
+    }
+    steps.reverse();
+    steps
+}
+
 fn cells(entry: &folder::Entry) -> [String; 3] {
-    let name = if entry.folder {
-        format!("{}/", entry.label)
-    } else {
-        entry.label.clone()
-    };
     [
-        name,
+        entry.label.clone(),
         entry.size.map(folder::size).unwrap_or_default(),
         entry.modified.map(folder::when).unwrap_or_default(),
     ]
@@ -894,7 +1090,7 @@ fn cells(entry: &folder::Entry) -> [String; 3] {
 
 /// Any widget the tree is built of, so that one closure can add them all.
 enum Added {
-    List(List<Message>),
+    Crumbs(Crumbs<Message>),
     Tabs(Tabs<Message>),
     Button(Button<Message>),
     Input(TextInput<Message>),
@@ -905,7 +1101,7 @@ enum Added {
 
 /// One pane's widgets, saying which pane they are.
 fn pane<const P: usize>(add: &mut impl FnMut(Added) -> NodeId) -> Nodes {
-    let button = |icon, message| {
+    let button = |icon: &'static Icon, message| {
         Added::Button(
             Button::new("", message)
                 .with_icon(icon)
@@ -915,9 +1111,10 @@ fn pane<const P: usize>(add: &mut impl FnMut(Added) -> NodeId) -> Nodes {
     };
     Nodes {
         tabs: add(Added::Tabs(Tabs::with_events([""], |e| Message::Tab(P, e)))),
-        back: add(button(&BACK, Message::Back(P))),
-        forward: add(button(&FORWARD, Message::Forward(P))),
-        up: add(button(&UP, Message::Up(P))),
+        back: add(button(&icons::BACK, Message::Back(P))),
+        forward: add(button(&icons::FORWARD, Message::Forward(P))),
+        up: add(button(&icons::UP, Message::Up(P))),
+        crumbs: add(Added::Crumbs(Crumbs::new(|step| Message::Step(P, step)))),
         path: add(Added::Input(
             TextInput::new().with_submit(Message::PathEntered(P)),
         )),
@@ -926,23 +1123,27 @@ fn pane<const P: usize>(add: &mut impl FnMut(Added) -> NodeId) -> Nodes {
                 .with_placeholder("Filter")
                 .with_submit(Message::FilterEntered(P)),
         )),
+        grid: add(button(&icons::GRID, Message::Grid(P))),
+        menu: add(button(&icons::MENU, Message::Main(P))),
         table: add(Added::Table(table_of(P, Vec::new()))),
+        empty: add(Added::Label(
+            Label::new("").with_align(Align::Center, Align::Center),
+        )),
     }
 }
 
 fn table_of(pane: usize, columns: Vec<Column>) -> Table<Message> {
     // A message is made by a plain function, which cannot carry the pane.
-    if pane == 0 {
+    let table = if pane == 0 {
         Table::new(columns, |r| Message::Select(0, r))
             .on_activate(|r| Message::Open(0, r))
             .on_header(|c| Message::Header(0, c))
-            .multi_select()
     } else {
         Table::new(columns, |r| Message::Select(1, r))
             .on_activate(|r| Message::Open(1, r))
             .on_header(|c| Message::Header(1, c))
-            .multi_select()
-    }
+    };
+    table.multi_select().soft(Role::Base100)
 }
 
 #[cfg(test)]

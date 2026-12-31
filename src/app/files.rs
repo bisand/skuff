@@ -11,7 +11,7 @@ use denise_ui::widgets::{
 };
 
 use super::{App, Command, Message};
-use crate::folder::{self, printable};
+use crate::folder::{self, Key, printable};
 use crate::ops::{Answer, Job, News, Question, Report, Work};
 
 /// What a button in a dialog says.
@@ -149,6 +149,8 @@ impl App {
             )),
             None => None,
         };
+        // There is more room on a drive now, or less.
+        self.look_for_places();
         // Every tab: which folders a job has been in is more than its ends.
         for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
             let made = report.made.iter();
@@ -185,19 +187,27 @@ impl App {
             self.size.width as i32,
             (self.size.height as i32 - row).max(0),
         );
+        let left = self.ui.layout(self.side).map_or(0, |side| side.right());
+        let left = if self.ui.visible(self.side) { left } else { 0 };
         let working = self.is_working();
         let (bar, stop) = if working { (em * 8, em * 5) } else { (0, 0) };
-        let said = width - bar - stop - gap * 4;
+        let said = width - left - bar - stop - gap * 4;
         for (id, x, y, width, height) in [
-            (self.status, gap, floor, said, row),
+            (self.status, left + gap, floor, said, row),
             (
                 self.bar,
-                gap * 2 + said,
+                left + gap * 2 + said,
                 floor + row / 2 - em / 4,
                 bar,
                 em / 2,
             ),
-            (self.stop, gap * 3 + said + bar, floor + 1, stop, row - 2),
+            (
+                self.stop,
+                left + gap * 3 + said + bar,
+                floor + 1,
+                stop,
+                row - 2,
+            ),
         ] {
             self.ui
                 .set_layout(id, Rect::new(x, y, width.max(0), height.max(1)));
@@ -306,11 +316,10 @@ impl App {
             let Some(table) = self.ui.widget_mut::<Table<Message>>(id) else {
                 return;
             };
-            let slot = (at.y - bounds.y) / table.row_height(&theme);
-            if slot == 0 {
+            if at.y - bounds.y < table.row_height(&theme) {
                 return;
             }
-            if table.scroll() + slot as usize > table.row_count() {
+            if table.row_at(&theme, bounds, at).is_none() {
                 table.set_marked([]);
                 self.panes[index].tab().marked.clear();
                 self.active = index;
@@ -359,25 +368,74 @@ impl App {
             Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
             Some(("Undo", "Cmd+Z", !self.undo.is_empty(), Command::Undo)),
         ]);
+        let anchor = self.panes[index].nodes.table;
+        self.show_menu(anchor, Rect::new(at.x, at.y, 1, 1), &rows, |item, _| item);
+    }
+
+    /// The menu behind the button: what is about the window, not about a file.
+    pub(super) fn open_main_menu(&mut self, index: usize) {
+        let split = self.is_split();
+        let (paste, undo) = (self.clip.is_some(), !self.undo.is_empty());
+        let view = self.panes[index].tab().view.clone();
+        let anchor = self.panes[index].nodes.menu;
+        let Some(bounds) = self.ui.bounds(anchor) else {
+            return;
+        };
+        // The menu would write it with ⌘, which hides the whole window.
+        let hide = if cfg!(target_os = "macos") {
+            ""
+        } else {
+            "Ctrl+H"
+        };
+        let rows = [
+            Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
+            Some(("New tab", "Cmd+T", true, Command::NewTab)),
+            None,
+            Some(("Paste", "Cmd+V", paste, Command::Paste)),
+            Some(("Undo", "Cmd+Z", undo, Command::Undo)),
+            None,
+            Some(("Grid", "Cmd+G", true, Command::Grid)),
+            Some(("Two panes", "F3", true, Command::Panes)),
+            Some(("Hidden files", hide, true, Command::Hidden)),
+            None,
+            Some(("By name", "Cmd+1", true, Command::Sort(Key::Name))),
+            Some(("By size", "Cmd+2", true, Command::Sort(Key::Size))),
+            Some(("By date", "Cmd+3", true, Command::Sort(Key::Modified))),
+            None,
+            Some(("Read again", "F5", true, Command::Again)),
+            Some(("Quit", "Cmd+Q", true, Command::Quit)),
+        ];
+        self.show_menu(anchor, bounds, &rows, |item, command| {
+            item.checked(match command {
+                Command::Grid => view.grid,
+                Command::Panes => split,
+                Command::Hidden => view.hidden,
+                Command::Sort(key) => view.key == key,
+                _ => false,
+            })
+        });
+    }
+
+    fn show_menu(
+        &mut self,
+        anchor: NodeId,
+        at: Rect,
+        rows: &[Option<(&str, &str, bool, Command)>],
+        finish: impl Fn(MenuItem, Command) -> MenuItem,
+    ) {
         let items: Vec<MenuItem> = rows
             .iter()
             .map(|row| match row {
-                Some((label, keys, enabled, _)) => {
-                    MenuItem::new(*label).with_shortcut(keys).enabled(*enabled)
-                }
+                Some((label, keys, enabled, command)) => finish(
+                    MenuItem::new(*label).with_shortcut(keys).enabled(*enabled),
+                    *command,
+                ),
                 None => MenuItem::separator(),
             })
             .collect();
         self.menu = rows.iter().map(|row| row.map(|(.., c)| c)).collect();
         let style = self.style();
-        open_menu_at(
-            &mut self.ui,
-            self.panes[index].nodes.table,
-            Rect::new(at.x, at.y, 1, 1),
-            &items,
-            style,
-            Message::Menu,
-        );
+        open_menu_at(&mut self.ui, anchor, at, &items, style, Message::Menu);
     }
 
     pub(super) fn on_menu(&mut self, event: MenuEvent) {

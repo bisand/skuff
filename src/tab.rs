@@ -68,6 +68,16 @@ impl Tab {
         tab
     }
 
+    /// Another tab looking at the same folder in the same way.
+    pub fn beside(&self) -> Self {
+        let mut tab = Self::new(self.dir.clone());
+        tab.view = View {
+            filter: String::new(),
+            ..self.view.clone()
+        };
+        tab
+    }
+
     /// The folder's own name, or the whole path for one that has none.
     pub fn title(&self) -> String {
         folder::printable(&self.dir.file_name().map_or_else(

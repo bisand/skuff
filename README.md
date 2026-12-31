@@ -6,7 +6,8 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 
 **It is young.** It copies, moves, renames and throws away, but does not open files yet.
 
-- Tabs, and two panes side by side (<kbd>F3</kbd>)
+- Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
+- A side bar with your folders and drives, and the room left on each
 - Type to filter; sort by name, size or date
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
@@ -38,13 +39,13 @@ adding one.
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*; on Windows not at all yet
 - Copies keep permissions and times, but not extended attributes
+- The room left on a drive is not shown on Windows
 - Deleting with <kbd>Shift</kbd> cannot be undone, and there is no redo
 
 ## What comes next
 
-1. Icons, a better layout, and a grid beside the list
-2. The desktop: opening files, drives, the file clipboard, dragging
-3. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
+1. The desktop: opening files, the file clipboard, dragging
+2. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
 
 ## Where things are
 
@@ -55,6 +56,8 @@ adding one.
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
 | `src/trash.rs` | The trash |
 | `src/places.rs` | The side bar |
+| `src/crumbs.rs` | The path bar |
+| `src/icons.rs` | Every icon, and which file gets which |
 | `src/app.rs` | The browser; it does not know what it is drawn on |
 | `src/app/files.rs` | Its dialogs, its menu and what they start |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |

@@ -91,6 +91,8 @@ pub struct View {
     pub key: Key,
     pub descending: bool,
     pub hidden: bool,
+    /// Side by side with large icons, not one a line.
+    pub grid: bool,
     /// Only names with this in them, in any case.
     pub filter: String,
 }
@@ -101,6 +103,7 @@ impl Default for View {
             key: Key::Name,
             descending: false,
             hidden: false,
+            grid: false,
             filter: String::new(),
         }
     }
