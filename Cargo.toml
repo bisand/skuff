@@ -1,0 +1,57 @@
+[package]
+name = "skuff"
+description = "A file browser drawn with DeniseUI: in a window on Linux, macOS and Windows, or on a Linux screen with no desktop."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Where it is drawn is decided when it is built, as DeniseUI's examples do:
+#   cargo run                                             a window
+#   cargo run --no-default-features --features console    the screen itself, Linux only
+[features]
+default = ["window"]
+window = ["dep:denise-winit"]
+console = ["dep:denise-drm", "dep:denise-evdev", "dep:denise-fbdev", "dep:signal-hook"]
+
+[dependencies]
+# The theme file Alpymist's own windows read, so a theme chosen there is worn here.
+alpymist-theme = { git = "https://github.com/bisand/alpymist" }
+# Only for the machine's time zone, which std does not know.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+denise = { version = "0.33.1", features = ["std"] }
+denise-text = { version = "0.33.1", features = ["truetype"] }
+denise-ui = { version = "0.33.1", features = ["truetype"] }
+denise-winit = { version = "0.33.1", optional = true }
+# Not used here: alpymist-theme needs `display` and does not ask for it itself.
+toml = { version = "1", default-features = false, features = ["display"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+denise-drm = { version = "0.33.1", optional = true }
+denise-evdev = { version = "0.33.1", optional = true }
+denise-fbdev = { version = "0.33.1", optional = true }
+signal-hook = { version = "0.4", default-features = false, optional = true }
+
+# Table::on_header, Table::set_sorted and InputBackend::wait, until a DeniseUI
+# release has them; then this section goes and the versions above move.
+[patch.crates-io]
+denise = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-drm = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-evdev = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-fbdev = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-text = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-ui = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-winit = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# No `panic = "abort"`: unwinding is what gives a text console its keyboard back.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

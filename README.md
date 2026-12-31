@@ -1,0 +1,50 @@
+# Skuff
+
+A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
+macOS and Windows, or straight on the screen of a Linux machine with no desktop.
+*Skuff* is Norwegian for a drawer.
+
+**It only looks, for now.** It cannot open, copy, move, rename or delete a file.
+
+- Tabs, and two panes side by side (<kbd>F3</kbd>)
+- Type to filter; sort by name, size or date
+- Folders are read in the background, so a dead network share does not freeze it
+- Everything works from the keyboard: `skuff --help` lists the keys
+- Wears [Alpymist](https://alpymist.org)'s theme, from `~/.config/alpymist/theme.toml`
+
+## Running it
+
+```sh
+cargo run --release                    # a window
+cargo run --release -- ~/Documents     # looking at a folder
+```
+
+On a text console, as root or in the `video` and `input` groups:
+
+```sh
+cargo build --release --no-default-features --features console --target aarch64-unknown-linux-musl
+```
+
+That is one static file. While it runs, another console cannot be switched to.
+An account in `input` can read every key typed on the machine, so think before
+adding one.
+
+## What comes next
+
+1. File operations: copy and move with progress and conflicts, rename, trash, undo
+2. The desktop: opening files, drives, the file clipboard, dragging
+3. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
+
+## Where things are
+
+| | |
+|---|---|
+| `src/folder.rs` | Reading a folder, sorting, filtering |
+| `src/tab.rs` | One tab: its history and its background reading |
+| `src/places.rs` | The side bar |
+| `src/app.rs` | The browser; it does not know what it is drawn on |
+| `src/window.rs`, `src/console.rs` | The two ways of showing it |
+
+`Cargo.toml` takes DeniseUI from a branch until a release has what Skuff needs.
+
+MIT or Apache-2.0.
