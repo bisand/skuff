@@ -25,7 +25,7 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Files copied or cut here can be pasted in other programs, and theirs here
 - Drag files into a folder, the other pane, a step of the path or a place at the
   side; what letting go will do is said beside the pointer
-- On Wayland, drag them to other programs too, and theirs here
+- Drag them to other programs too, and theirs here
 - Nothing is written over: a name that is taken is asked about, and what is
   replaced goes to the trash
 - Folders are read in the background, so a dead network share does not freeze it
@@ -70,7 +70,10 @@ adding one.
 - *Open with…* does not change which program is the usual one
 - What is cut is moved to or from other programs on Wayland only. Elsewhere
   they copy it, and nothing is lost
-- On X11, macOS and Windows files are dragged only inside Skuff
+- On X11 files can be dragged here from other programs, to be copied, and not
+  from here to them
+- On macOS files from other programs cannot be let go of here while
+  <kbd>Cmd</kbd> is held
 - Some Wayland desktops, sway among them, keep the keyboard to themselves during
   a drag. There <kbd>Ctrl</kbd> and <kbd>Shift</kbd> count only if they are
   held before it starts

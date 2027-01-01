@@ -347,12 +347,12 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "denise"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 
 [[package]]
 name = "denise-drm"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "drm 0.15.0",
@@ -363,7 +363,7 @@ dependencies = [
 [[package]]
 name = "denise-evdev"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "denise-layout",
@@ -373,7 +373,7 @@ dependencies = [
 [[package]]
 name = "denise-fbdev"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "bytemuck",
  "denise",
@@ -383,7 +383,7 @@ dependencies = [
 [[package]]
 name = "denise-image"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "denise-render",
@@ -395,7 +395,7 @@ dependencies = [
 [[package]]
 name = "denise-layout"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
 ]
@@ -403,7 +403,7 @@ dependencies = [
 [[package]]
 name = "denise-macos"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "objc2",
@@ -418,7 +418,7 @@ dependencies = [
 [[package]]
 name = "denise-render"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
 ]
@@ -426,7 +426,7 @@ dependencies = [
 [[package]]
 name = "denise-text"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "denise-render",
@@ -436,7 +436,7 @@ dependencies = [
 [[package]]
 name = "denise-ui"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "denise-render",
@@ -446,7 +446,7 @@ dependencies = [
 [[package]]
 name = "denise-winit"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=native-popups#4e31d90b68236c471f91c1f48cd5019871d3fcc6"
+source = "git+https://github.com/bisand/denise?branch=drag-files#bb8c87d685d913a657e0007b48c77528643fb6ee"
 dependencies = [
  "denise",
  "denise-macos",
@@ -454,10 +454,12 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
+ "objc2-foundation",
  "objc2-io-surface",
  "objc2-quartz-core",
  "softbuffer",
  "wayland-client",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

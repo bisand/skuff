@@ -57,14 +57,14 @@ signal-hook = { version = "0.4", default-features = false, optional = true }
 # What Table has learnt here (sorting, marking, icons, tiles), and InputBackend::wait, until
 # a DeniseUI release has them; then this section goes and the versions above move.
 [patch.crates-io]
-denise = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-drm = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-evdev = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-fbdev = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-image = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-text = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-ui = { git = "https://github.com/bisand/denise", branch = "native-popups" }
-denise-winit = { git = "https://github.com/bisand/denise", branch = "native-popups" }
+denise = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-drm = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-evdev = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-fbdev = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-image = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-text = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-ui = { git = "https://github.com/bisand/denise", branch = "drag-files" }
+denise-winit = { git = "https://github.com/bisand/denise", branch = "drag-files" }
 
 [lints.rust]
 unsafe_code = "forbid"

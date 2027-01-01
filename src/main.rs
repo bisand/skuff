@@ -65,7 +65,7 @@ Shows FOLDER, or the home folder.
   Shift+F5, Shift+F6    copy or move to the other pane
   drag                  move, or to another drive copy; Ctrl copies and Shift
                         moves (on a Mac Option and Cmd), Escape lets go;
-                        on Wayland to and from other programs too
+                        to and from other programs too
   F2                    rename; with several chosen, all of them at once
   Ctrl+Shift+N          new folder
   Delete                to the trash; with Shift, for good, after asking
