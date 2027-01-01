@@ -755,7 +755,9 @@ impl App {
         let em = i32::from(style.size_px);
         let (row, gap) = (em * 2, em / 2);
         let (screen_width, screen_height) = (self.size.width as i32, self.size.height as i32);
-        let width = (em * 34).min(screen_width - gap * 2).max(0);
+        // More than the window, where a dialog may leave it.
+        let room = self.ui.room();
+        let width = (em * 34).min(room.width - gap * 2).max(0);
         let line = em * 3 / 2;
         let rows = dialog.inputs.len() as i32 + i32::from(dialog.for_all.is_some()) + 1;
         let mut height = em * 2 + line * dialog.lines.len() as i32 + (row + gap) * rows;
@@ -767,7 +769,7 @@ impl App {
         {
             list.set_style(style);
             let tall = list.preferred_height(&theme);
-            let room = (screen_height - gap * 2 - height - gap).clamp(0, em * 24);
+            let room = (room.height - gap * 2 - height - gap).clamp(0, em * 24);
             let each = tall / list.items().len().max(1) as i32;
             // Half a row at the end says that there are more.
             let cut = (room - room % each.max(1) - each / 2).max(0);
@@ -775,8 +777,8 @@ impl App {
             height += listed.1 + gap;
         }
         let (left, top) = (
-            (screen_width - width) / 2,
-            ((screen_height - height) / 3).max(0),
+            ((screen_width - width) / 2).max(room.x),
+            ((screen_height - height) / 3).max(room.y),
         );
         let ui = &mut self.ui;
         ui.set_layout(dialog.panel, Rect::new(left, top, width, height));

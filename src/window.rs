@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use denise::{DamageTracker, Frame, InputEvent, Point, Rect, Size};
+use denise::{DamageTracker, Frame, InputEvent, Pen, Point, Rect, Size};
 use denise_winit::{
     DeniseApp, Drag, DropAction, FilesOver, Picture, Waker, WindowConfig, run_with,
 };
@@ -82,6 +82,18 @@ impl DeniseApp for Window {
     fn next_frame_in(&self) -> Option<Duration> {
         let wake = self.app.next_wake_ms()?;
         Some(Duration::from_millis(wake.saturating_sub(self.now())))
+    }
+
+    fn set_room(&mut self, room: Option<Rect>) {
+        self.app.ui.set_room(room);
+    }
+
+    fn outside(&self) -> Vec<Rect> {
+        self.app.ui.outside()
+    }
+
+    fn paint_outside(&mut self, rect: Rect, pen: &mut Pen<'_>) {
+        self.app.ui.paint_outside(rect, pen);
     }
 
     fn set_waker(&mut self, waker: Waker) {
