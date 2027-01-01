@@ -72,7 +72,7 @@ impl App {
         self.jobs.clear();
     }
 
-    fn start(&mut self, work: Work) {
+    pub(super) fn start(&mut self, work: Work) {
         self.jobs.push(Job::start(work));
         self.lay_out_status();
     }
@@ -125,6 +125,7 @@ impl App {
         }
         if self.dialog.is_none()
             && !self.ui.popup_open()
+            && !self.is_dragging()
             && let Some(question) = self.asked.pop_front()
         {
             self.ask(Asking::Taken(question));
@@ -370,7 +371,7 @@ impl App {
     /// Asks which program, once it is known what there is, and when nothing else
     /// is being asked.
     pub(super) fn hear_offer(&mut self) {
-        if self.dialog.is_some() || self.ui.popup_open() {
+        if self.dialog.is_some() || self.ui.popup_open() || self.is_dragging() {
             return;
         }
         let Some(offer) = &self.offer else {
@@ -547,6 +548,7 @@ impl App {
     // ------------------------------------------------------------- the dialogs
 
     fn ask(&mut self, asking: Asking) {
+        self.let_go();
         let (lines, buttons) = said(&asking);
         let name = match &asking {
             Asking::NewFolder(_) => Some("New folder".to_owned()),
@@ -833,7 +835,7 @@ fn rows(programs: &[Program]) -> Vec<Option<usize>> {
 }
 
 /// The one there is by its name, or how many there are.
-fn these(paths: &[PathBuf]) -> String {
+pub(super) fn these(paths: &[PathBuf]) -> String {
     match paths {
         [path] => short(&name_of(path)),
         paths => count(paths.len()),

@@ -4,7 +4,7 @@ A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
 macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 *Skuff* is Norwegian for a drawer.
 
-**It is young.** It copies, moves, renames, throws away and opens files, but does not drag them yet.
+**It is young.** It copies, moves, renames, throws away and opens files, but does not drag them to other programs yet.
 
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
@@ -13,6 +13,8 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
 - Files copied or cut here can be pasted in other programs, and theirs here
+- Drag files into a folder, the other pane, a step of the path or a place at the
+  side; what letting go will do is said beside the pointer
 - Nothing is written over: a name that is taken is asked about, and what is
   replaced goes to the trash
 - Folders are read in the background, so a dead network share does not freeze it
@@ -51,7 +53,7 @@ adding one.
 
 ## What comes next
 
-1. Dragging, within Skuff and to other programs
+1. Dragging to and from other programs
 2. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
 
 ## Where things are
@@ -69,6 +71,7 @@ adding one.
 | `src/crumbs.rs` | The path bar |
 | `src/icons.rs` | Every icon, and which file gets which |
 | `src/app.rs` | The browser; it does not know what it is drawn on |
+| `src/app/drag.rs` | Dragging |
 | `src/app/files.rs` | Its dialogs, its menu and what they start |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |
 

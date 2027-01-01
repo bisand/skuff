@@ -691,3 +691,130 @@ fn a_mac_s_programs_are_opened_and_not_gone_into() {
     hand.give(&[]);
     assert_eq!(hand.status(), "opened Editor.app");
 }
+
+// — dragging —
+
+impl Hand {
+    /// The middle of a row of the first pane, or of the other one.
+    fn row(&self, pane: usize, row: i32) -> Point {
+        let table = self.app.ui.bounds(self.app.panes[pane].nodes.table);
+        let table = table.unwrap();
+        Point::new(table.x + 60, table.y + 32 * (row + 1) + 16)
+    }
+
+    fn left(&mut self, state: ElementState, position: Point, modifiers: Modifiers) {
+        self.give(&[InputEvent::PointerButton {
+            button: PointerButton::Left,
+            state,
+            position,
+            modifiers,
+        }]);
+    }
+
+    /// Takes hold at `from` and goes to `to`. What is said there.
+    fn drag(&mut self, from: Point, to: Point) -> String {
+        self.left(ElementState::Down, from, NONE);
+        for position in [Point::new(from.x + 20, from.y), to] {
+            self.give(&[InputEvent::PointerMoved { position }]);
+        }
+        self.beside()
+    }
+
+    /// What is said beside the pointer.
+    fn beside(&self) -> String {
+        let (card, label) = self.app.held;
+        let label: &Label = self.app.ui.widget(label).unwrap();
+        let shown = self.app.ui.visible(card);
+        if shown { label.text() } else { "" }.into()
+    }
+}
+
+#[test]
+fn what_is_marked_is_dragged_into_a_folder_and_undone() {
+    let scratch = Scratch::new("drag");
+    let mut hand = Hand::at(&scratch);
+    hand.click(hand.row(0, 0));
+    hand.left(ElementState::Down, hand.row(0, 2), Modifiers::CTRL);
+    hand.left(ElementState::Up, hand.row(0, 2), Modifiers::CTRL);
+    assert_eq!(hand.marked(), ["one", "note.txt"]);
+    let (note, two) = (hand.row(0, 2), hand.row(0, 1));
+    assert_eq!(hand.drag(note, two), "Move 2 items to two");
+    hand.left(ElementState::Up, two, NONE);
+    hand.work();
+    assert_eq!(hand.beside(), "");
+    assert_eq!(hand.rows(), ["two"]);
+    assert!(scratch.0.join("two/note.txt").is_file() && scratch.0.join("two/one/deep").is_dir());
+    hand.key(KeyCode::Z, Modifiers::CTRL);
+    hand.work();
+    assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
+}
+
+#[test]
+fn a_drag_that_comes_to_nothing_does_nothing() {
+    let scratch = Scratch::new("nowhere");
+    let mut hand = Hand::at(&scratch);
+    let (one, two, note) = (hand.row(0, 0), hand.row(0, 1), hand.row(0, 2));
+    // Onto itself, onto a file and below them all: the folder it is in.
+    for to in [one, note, hand.row(0, 6), Point::new(5000, 5000)] {
+        assert_eq!(hand.drag(one, to), "one");
+        hand.left(ElementState::Up, to, NONE);
+        assert!(!hand.app.is_working());
+    }
+    // Escape, and the button let go of after it.
+    assert_eq!(hand.drag(note, two), "Move note.txt to two");
+    hand.key(KeyCode::Delete, NONE);
+    hand.key(KeyCode::Escape, NONE);
+    assert_eq!(hand.beside(), "");
+    hand.left(ElementState::Up, two, NONE);
+    // A hand that shakes has clicked.
+    hand.left(ElementState::Down, one, NONE);
+    let position = Point::new(one.x + 3, one.y - 2);
+    hand.give(&[InputEvent::PointerMoved { position }]);
+    assert_eq!(hand.beside(), "");
+    hand.left(ElementState::Up, position, NONE);
+    assert!(!hand.app.is_working());
+    assert_eq!(hand.marked(), ["one"]);
+    assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
+}
+
+#[test]
+fn the_keys_and_the_drive_say_whether_it_is_copied() {
+    let scratch = Scratch::new("which");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::F3, NONE);
+    hand.key(KeyCode::Enter, NONE);
+    let (note, there) = (hand.row(0, 2), hand.row(1, 5));
+    assert_eq!(hand.drag(note, there), "Move note.txt to one");
+    let (code, copy) = if cfg!(target_os = "macos") {
+        (KeyCode::AltLeft, Modifiers::ALT)
+    } else {
+        (KeyCode::ControlLeft, Modifiers::CTRL)
+    };
+    hand.key(code, NONE);
+    assert_eq!(hand.beside(), "Copy note.txt to one");
+    hand.left(ElementState::Up, there, copy);
+    hand.work();
+    assert!(scratch.0.join("note.txt").is_file() && scratch.0.join("one/note.txt").is_file());
+
+    // A step of the way, and then a place that is another drive.
+    let crumbs = hand.app.ui.bounds(hand.app.panes[0].nodes.crumbs).unwrap();
+    let step = Point::new(crumbs.x + 20, crumbs.y + 16);
+    let said = hand.drag(hand.row(1, 0), step);
+    assert!(said.starts_with("Move deep to "), "{said}");
+    hand.left(ElementState::Up, step, NONE);
+    hand.work();
+    assert!(scratch.0.join("deep").is_dir());
+    hand.app.places.push(Place {
+        label: "Stick".into(),
+        dir: scratch.0.join("two"),
+        icon: &icons::DRIVE,
+        drive: true,
+        free: None,
+    });
+    hand.app.show_places();
+    let side = hand.app.ui.bounds(hand.app.sidebar).unwrap();
+    let last = Point::new(side.x + 40, side.bottom() - 16 + 32);
+    hand.app.lay_out();
+    let note = hand.row(0, 3);
+    assert_eq!(hand.drag(note, last), "Copy note.txt to two");
+}

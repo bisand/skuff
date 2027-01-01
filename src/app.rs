@@ -3,6 +3,7 @@
 //! It never learns whether it is in a window or on a bare screen; `main.rs`
 //! has the two ways of showing it.
 
+mod drag;
 mod files;
 
 use std::collections::VecDeque;
@@ -30,6 +31,7 @@ use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
 use crate::programs::{self, Program};
 use crate::tab::Tab;
+use drag::Hold;
 use files::{Choice, Dialog};
 
 /// What the widgets say. The first number is the pane: 0 or 1.
@@ -218,6 +220,9 @@ pub struct App {
     /// Questions they have, until there is room for one.
     asked: VecDeque<Question>,
     dialog: Option<Dialog>,
+    /// What the pointer has hold of, and the card and the words beside it.
+    hold: Option<Hold>,
+    held: (NodeId, NodeId),
     /// What the rows of the open menu do.
     menu: Vec<Option<Command>>,
     clipboard: Clipboard,
@@ -293,6 +298,7 @@ impl App {
                 ui.set_tooltip(id, tip);
             }
         }
+        let held = drag::card(&mut ui);
         let mut app = Self {
             ui,
             panes,
@@ -314,6 +320,8 @@ impl App {
             looked_ms: 0,
             asked: VecDeque::new(),
             dialog: None,
+            hold: None,
+            held,
             menu: Vec::new(),
             clipboard: Clipboard::new(),
             pasting: None,
@@ -686,6 +694,9 @@ impl App {
                 }
                 if self.ui.popup_open() {
                     self.pass(event, now_ms);
+                    continue;
+                }
+                if self.drag_takes(event, now_ms) {
                     continue;
                 }
             }

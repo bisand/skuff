@@ -24,6 +24,11 @@ impl<M> Crumbs<M> {
         }
     }
 
+    /// The step that is under the pointer.
+    pub fn hovered(&self) -> Option<usize> {
+        self.hovered
+    }
+
     pub fn set_style(&mut self, style: TextStyle) {
         self.style = style;
     }
