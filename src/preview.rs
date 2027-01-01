@@ -3,10 +3,12 @@
 
 use std::fs::File;
 use std::io::{self, Read};
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use denise::Size;
 
+use crate::archive::{self, Kind};
 use crate::folder::{self, View, name_of, printable};
 
 /// How much of a text is read.
@@ -49,6 +51,33 @@ pub fn look(path: &Path, room: Size) -> Preview {
 }
 
 fn inside(path: &Path, room: Size, details: &mut Vec<String>) -> io::Result<What> {
+    if let Some((archive, inside)) = archive::holding(path) {
+        let index = archive::index(&archive)?;
+        let item = index.get(&inside)?;
+        let changed = item.modified.map(folder::when);
+        if item.kind == Kind::File {
+            details.push(folder::size(item.size));
+        }
+        details.extend(changed);
+        return match &item.kind {
+            Kind::Folder => names(path, details),
+            Kind::Link(to) => {
+                let to = printable(&to.to_string_lossy());
+                Ok(What::Nothing(format!("This is a link to {to}")))
+            }
+            Kind::File => {
+                let mut seen = Err(io::ErrorKind::NotFound.into());
+                archive::each(&archive, &[item.at].into(), &mut |at, file| {
+                    if at != item.at {
+                        return ControlFlow::Continue(());
+                    }
+                    seen = file.and_then(|file| contents(file, item.size, room, details));
+                    ControlFlow::Break(())
+                })?;
+                seen
+            }
+        };
+    }
     let about = std::fs::metadata(path)?;
     let changed = about.modified().ok().map(folder::when);
     if about.is_dir() {
@@ -61,14 +90,26 @@ fn inside(path: &Path, room: Size, details: &mut Vec<String>) -> io::Result<What
     if !about.is_file() {
         return Ok(What::Nothing("This is not an ordinary file".into()));
     }
-    let mut file = File::open(path)?;
+    if archive::split(path).is_some() {
+        return names(path, details);
+    }
+    contents(&mut File::open(path)?, about.len(), room, details)
+}
+
+/// What there is to see in a file that says it is `long`.
+fn contents(
+    file: &mut dyn Read,
+    long: u64,
+    room: Size,
+    details: &mut Vec<String>,
+) -> io::Result<What> {
     let mut bytes = Vec::new();
-    file.by_ref().take(TEXT).read_to_end(&mut bytes)?;
+    file.take(TEXT).read_to_end(&mut bytes)?;
     if bytes.is_empty() {
         return Ok(What::Nothing("This file is empty".into()));
     }
     if is_text(&bytes) {
-        let cut = about.len() > bytes.len() as u64;
+        let cut = long > bytes.len() as u64;
         if cut {
             let read = folder::size(bytes.len() as u64);
             details.insert(0, format!("the first {read}"));
@@ -80,7 +121,7 @@ fn inside(path: &Path, room: Size, details: &mut Vec<String>) -> io::Result<What
         let said = "There is no preview of this kind of file";
         return Ok(What::Nothing(said.into()));
     }
-    if about.len() > PICTURE {
+    if long > PICTURE {
         return Ok(What::Nothing("This picture is too large to show".into()));
     }
     file.take(PICTURE).read_to_end(&mut bytes)?;

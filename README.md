@@ -11,6 +11,8 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Type to filter; sort by name, size or date
 - <kbd>Space</kbd> shows what is in a picture, a text or a folder without opening
   it, and the arrows go on to the next
+- Archives open as folders (zip, and tar with gzip, xz or zstd): look at what is
+  in one, open it, or copy it out
 - Opens files in the program your desktop has for them, or in another you choose
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
@@ -43,6 +45,12 @@ adding one.
 
 ## What it does not do
 
+- Archives are read and never changed, and none is made. One in another is a
+  file until it is copied out, and one with a password is only listed
+- All of a packed tar file is read to know what is in it, so a big one takes a
+  while to open
+- A file opened from an archive is a read-only copy, which is thrown away when
+  Skuff is closed
 - On a bare screen, with no desktop, there is nothing to open files with
 - Previews are of PNG, JPEG, GIF and BMP pictures of up to 32 megapixels, and of
   text that is not UTF-16. An animation is shown as its first picture
@@ -62,7 +70,7 @@ adding one.
 
 ## What comes next
 
-1. Archives as folders, renaming many at once, search
+1. Renaming many at once, search
 2. Dragging to and from other programs on X11, macOS and Windows
 
 ## Where things are
@@ -70,6 +78,7 @@ adding one.
 | | |
 |---|---|
 | `src/folder.rs` | Reading a folder, sorting, filtering |
+| `src/archive.rs` | What is in an archive, as if it were a folder |
 | `src/tab.rs` | One tab: its history and its background reading |
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
 | `src/clipboard.rs` | What is to be pasted, shared with other programs |

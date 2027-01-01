@@ -13,8 +13,8 @@ pub struct Clip {
 pub struct Clipboard {
     /// What was last put here.
     mine: Option<Clip>,
-    /// Whether the desktop's is to be asked. Not after it refused what was put
-    /// there: what it has is older.
+    /// Whether the desktop has it too. It does not take everything: it knows
+    /// nothing of what is in an archive.
     shared: bool,
     /// Nothing for one that the desktop never hears of.
     #[cfg(feature = "window")]
@@ -53,13 +53,12 @@ impl Clipboard {
     /// was copied in is asked for it. What was cut is there only once.
     pub fn taking(&self) -> impl FnOnce() -> io::Result<Option<Clip>> + Send + 'static {
         let (mine, shared) = (self.mine.clone(), self.shared);
+        #[cfg(feature = "window")]
+        let asked = self.desktop.is_some();
         move || {
             #[cfg(feature = "window")]
-            if shared {
-                return match desktop::take(mine.as_ref()) {
-                    Err(e) if e.kind() == io::ErrorKind::Unsupported => Ok(mine),
-                    done => done,
-                };
+            if asked {
+                return latest(desktop::take(mine.as_ref()), mine, shared);
             }
             let _ = shared;
             Ok(mine)
@@ -69,6 +68,21 @@ impl Clipboard {
     /// What was cut has been pasted.
     pub fn forget(&mut self) {
         self.mine = None;
+    }
+}
+
+/// The desktop's, or Skuff's own where there is no desktop, or where it has had
+/// nothing since it did not take that.
+#[cfg(feature = "window")]
+fn latest(
+    desktops: io::Result<Option<Clip>>,
+    mine: Option<Clip>,
+    shared: bool,
+) -> io::Result<Option<Clip>> {
+    match desktops {
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => Ok(mine),
+        Ok(None) if !shared => Ok(mine),
+        done => done,
     }
 }
 
@@ -94,7 +108,12 @@ mod desktop {
                 Some(board) => board,
                 none => none.insert(arboard::Clipboard::new().map_err(none_here)?),
             };
-            board.set().file_list(&clip.paths).map_err(none_here)
+            let put = board.set().file_list(&clip.paths);
+            if put.is_err() {
+                // What it has is older, and what comes is newer.
+                let _ = board.clear();
+            }
+            put.map_err(none_here)
         }
     }
 
@@ -276,6 +295,20 @@ mod tests {
         assert_eq!(desktop::known(real, Some(&mine)), mine);
         let other = vec![dir.0.join("one")];
         assert!(!desktop::known(other, Some(&mine)).cut);
+    }
+
+    #[test]
+    fn what_the_desktop_did_not_take_is_pasted_until_it_has_something_newer() {
+        let clip = |path: &str| {
+            let paths = vec![path.into()];
+            Some(Clip { cut: false, paths })
+        };
+        let (mine, newer) = (clip("/a.zip/x"), clip("/y"));
+        let pasted = |desktops, shared| latest(desktops, mine.clone(), shared).unwrap();
+        assert_eq!(pasted(Ok(None), false), mine);
+        assert_eq!(pasted(Ok(newer.clone()), false), newer);
+        assert_eq!(pasted(Ok(None), true), None, "it was cut, and pasted");
+        assert_eq!(pasted(Err(io::ErrorKind::Unsupported.into()), true), mine);
     }
 
     #[cfg(not(target_os = "macos"))]

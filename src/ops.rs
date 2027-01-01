@@ -9,10 +9,13 @@
 //! - what is moved to another disk is taken away here only when every bit of it
 //!   has been written there;
 //! - a link is copied as a link, and never followed.
+//!
+//! What is in an archive is copied too, and nothing else is done with it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read as _, Write as _};
+use std::io::{self, Read, Write as _};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -20,6 +23,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::archive::{self, Index, Kind};
 use crate::folder::{self, printable};
 use crate::trash::{self, Trashed};
 
@@ -108,6 +112,8 @@ pub enum News {
 pub struct Job {
     pub verb: &'static str,
     pub undoing: bool,
+    /// What it makes is for opening, and is not kept.
+    pub opening: bool,
     pub news: Receiver<News>,
     progress: Arc<Mutex<Progress>>,
     stop: Arc<AtomicBool>,
@@ -148,6 +154,7 @@ impl Job {
         Self {
             verb,
             undoing,
+            opening: false,
             news,
             progress,
             stop,
@@ -214,7 +221,10 @@ struct Worker {
 impl Worker {
     fn run(&mut self, work: Work) -> Result<(), Stop> {
         match work {
-            Work::Copy { from, to } => self.bring(&from, &to, false),
+            Work::Copy { from, to } => match from.first().and_then(|p| archive::holding(p)) {
+                Some((archive, _)) => self.take_out(&archive, &from, &to),
+                None => self.bring(&from, &to, false),
+            },
             Work::Move { from, to } => self.bring(&from, &to, true),
             Work::Rename { from, to } => {
                 self.name(&from);
@@ -315,6 +325,151 @@ impl Worker {
             self.report.made.push(to.to_path_buf());
         }
         Ok(back)
+    }
+
+    // --------------------------------------------------------- out of an archive
+
+    /// Copies what is in an archive: in one go through it into a hidden folder
+    /// beside where it is to be, which nothing else is in, and from there it is
+    /// moved like anything else.
+    fn take_out(&mut self, archive: &Path, from: &[PathBuf], to: &Path) -> Result<(), Stop> {
+        self.name(archive);
+        let index = match archive::index(archive) {
+            Ok(index) => index,
+            Err(e) => {
+                self.problem(archive, &e);
+                return Ok(());
+            }
+        };
+        let aside = free(&to.join(".skuff"));
+        if let Err(e) = make_folder(&aside, 0o700) {
+            self.problem(to, &e);
+            return Ok(());
+        }
+        let before = self.report.steps.len();
+        let done = self.unpack(archive, &index, from, &aside).and_then(|()| {
+            let out: Vec<PathBuf> = from
+                .iter()
+                .filter_map(|path| Some(aside.join(path.file_name()?)))
+                .filter(|path| fs::symlink_metadata(path).is_ok())
+                .collect();
+            self.bring(&out, to, true)
+        });
+        // To take it back is to throw it away: it is still in the archive.
+        for step in &mut self.report.steps[before..] {
+            if let Step::Moved { from, to } = step
+                && from.starts_with(&aside)
+            {
+                *step = Step::Made(std::mem::take(to));
+            }
+        }
+        // What was skipped, or not come to.
+        let _ = fs::remove_dir_all(&aside);
+        done
+    }
+
+    /// Writes each of `from`, with all that is in it, in the folder `to`, which
+    /// is empty: so nothing written there can be led elsewhere by a link.
+    fn unpack(
+        &mut self,
+        archive: &Path,
+        index: &Index,
+        from: &[PathBuf],
+        to: &Path,
+    ) -> Result<(), Stop> {
+        let (mut folders, mut links) = (Vec::new(), Vec::new());
+        let mut files: BTreeMap<usize, Vec<(PathBuf, &archive::Item)>> = BTreeMap::new();
+        let mut total = 0u64;
+        for path in from {
+            let found = path.strip_prefix(archive).map_err(io::Error::other);
+            let found = found.and_then(|inside| index.get(inside).map(|_| inside));
+            let Some(inside) = self.told_of(path, found)? else {
+                continue;
+            };
+            let above = inside.parent().unwrap_or(inside);
+            for (path, item) in index.under(inside) {
+                self.go_on()?;
+                let target = to.join(path.strip_prefix(above).unwrap_or(path));
+                match &item.kind {
+                    Kind::Folder => {
+                        // Its owner has to be able to put things in it.
+                        let made = make_folder(&target, item.mode.unwrap_or(0o777) | 0o700);
+                        self.told_of(path, made)?;
+                        keep_origin(archive, &target);
+                        folders.push((target, item.modified));
+                    }
+                    Kind::Link(to) => links.push((target, to)),
+                    Kind::File => {
+                        total = total.saturating_add(item.size);
+                        files.entry(item.at).or_default().push((target, item));
+                    }
+                }
+            }
+        }
+        lock(&self.progress).total = total;
+        let wanted = files.keys().copied().collect();
+        let mut stopped = Ok(());
+        let read = archive::each(archive, &wanted, &mut |at, file| {
+            stopped = match files.remove(&at) {
+                Some(targets) => self.unpack_one(archive, file, &targets),
+                None => self.go_on(),
+            };
+            if stopped.is_ok() {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
+            }
+        });
+        stopped?;
+        self.told_of(archive, read)?;
+        for (at, to) in links {
+            let made = link(to, &at);
+            self.told_of(&at, made)?;
+        }
+        // Last, since writing in a folder is what sets its time.
+        for (at, modified) in folders.iter().rev() {
+            keep_time(at, *modified);
+        }
+        Ok(())
+    }
+
+    /// Writes one file, under each of its names.
+    fn unpack_one(
+        &mut self,
+        archive: &Path,
+        file: io::Result<&mut dyn Read>,
+        targets: &[(PathBuf, &archive::Item)],
+    ) -> Result<(), Stop> {
+        let Some((target, item)) = targets.first() else {
+            return Ok(());
+        };
+        self.name(target);
+        let started = file.and_then(|file| {
+            let mode = item.mode.unwrap_or(0o666) & 0o777 | 0o400;
+            Ok((file, create(target, mode)?))
+        });
+        let Some((file, written)) = self.told_of(target, started)? else {
+            return Ok(());
+        };
+        let poured = self.pour(file, &written);
+        if !matches!(poured, Ok(Ok(()))) {
+            // Half a file is worse than none.
+            drop(written);
+            let _ = fs::remove_file(target);
+        }
+        if self.told_of(target, poured?)?.is_none() {
+            return Ok(());
+        }
+        keep_origin(archive, target);
+        keep_time(target, item.modified);
+        for (other, item) in &targets[1..] {
+            let copied = fs::copy(target, other).map(|_| {
+                keep_origin(archive, other);
+                keep_time(other, item.modified);
+            });
+            self.told_of(other, copied)?;
+        }
+        Ok(())
     }
 
     // ------------------------------------------------------ copying and moving
@@ -525,13 +680,17 @@ impl Worker {
             let kind = meta.file_type();
             if kind.is_dir() {
                 fs::create_dir(to)?;
+                keep_origin(from, to);
                 note();
             } else if kind.is_symlink() {
                 link(&fs::read_link(from)?, to)?;
                 note();
             } else if kind.is_file() {
                 let source = File::open(from)?;
-                let target = create(to)?;
+                // Nobody else can read it until it has the permissions of what it
+                // is a copy of.
+                let target = create(to, 0o600)?;
+                keep_origin(from, to);
                 note();
                 return Ok((meta, Some((source, target))));
             } else {
@@ -564,7 +723,7 @@ impl Worker {
     // shortcut: every byte goes through here, so a disk that can share them
     // between two files does not, and neither extended attributes nor holes
     // are kept; for when copying a large folder on btrfs or APFS is too slow.
-    fn pour(&mut self, mut source: File, mut target: &File) -> Result<io::Result<()>, Stop> {
+    fn pour(&mut self, mut source: impl Read, mut target: &File) -> Result<io::Result<()>, Stop> {
         let mut buffer = vec![0; 1 << 18];
         loop {
             self.go_on()?;
@@ -695,7 +854,7 @@ fn described(path: &Path) -> String {
 
 /// Removes these, the last made first. Never more than them: a folder with
 /// something else in it stays.
-fn unmake<'a>(paths: impl DoubleEndedIterator<Item = &'a PathBuf>) {
+pub fn unmake<'a>(paths: impl DoubleEndedIterator<Item = &'a PathBuf>) {
     for path in paths.rev() {
         let is_dir = fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
         // What is left is seen, by whoever asks whether it is.
@@ -715,12 +874,7 @@ fn list(dir: &Path) -> io::Result<BTreeSet<std::ffi::OsString>> {
 
 /// Gives `to` the permissions and the time of what it is a copy of.
 fn keep_like(meta: &Metadata, to: &Path) -> io::Result<()> {
-    if let Ok(at) = meta.modified()
-        && let Ok(file) = File::open(to)
-    {
-        // A disk that cannot keep times is no reason to have no copy.
-        let _ = file.set_modified(at);
-    }
+    keep_time(to, meta.modified().ok());
     let kept = meta.permissions();
     #[cfg(unix)]
     let kept = {
@@ -735,17 +889,64 @@ fn keep_like(meta: &Metadata, to: &Path) -> io::Result<()> {
     }
 }
 
-/// A new file, which nobody else can read until it has the permissions of what
-/// it is a copy of.
-fn create(path: &Path) -> io::Result<File> {
+/// Says of `to` that it is from the internet if that is said of `from`, so that
+/// the system still asks before it runs it.
+#[cfg_attr(not(any(windows, target_os = "macos")), expect(unused_variables))]
+fn keep_origin(from: &Path, to: &Path) {
+    #[cfg(target_os = "macos")]
+    {
+        use rustix::fs::{XattrFlags, getxattr, setxattr};
+        const MARK: &str = "com.apple.quarantine";
+        let mut said = [0; 1024];
+        if let Ok(long) = getxattr(from, MARK, &mut said[..]) {
+            // Not every disk can keep it.
+            let _ = setxattr(to, MARK, &said[..long], XattrFlags::empty());
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mark = |path: &Path| {
+            let mut path = path.as_os_str().to_owned();
+            path.push(":Zone.Identifier");
+            path
+        };
+        if let Ok(said) = fs::read(mark(from)) {
+            let _ = fs::write(mark(to), said);
+        }
+    }
+}
+
+/// Gives `to` a time, if there is one. A disk that cannot keep it is no reason
+/// to have no copy.
+fn keep_time(to: &Path, at: Option<std::time::SystemTime>) {
+    if let Some(at) = at
+        && let Ok(file) = File::open(to)
+    {
+        let _ = file.set_modified(at);
+    }
+}
+
+/// A new file, which these may do these things with, less what this account lets
+/// no new file have.
+#[cfg_attr(not(unix), expect(unused_variables))]
+fn create(path: &Path, mode: u32) -> io::Result<File> {
     let mut options = File::options();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+        options.mode(mode);
     }
     options.open(path)
+}
+
+/// The same for a folder.
+#[cfg_attr(not(unix), expect(unused_variables, unused_mut))]
+pub fn make_folder(path: &Path, mode: u32) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode & 0o777);
+    builder.create(path)
 }
 
 #[cfg(unix)]

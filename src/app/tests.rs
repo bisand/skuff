@@ -992,3 +992,74 @@ fn what_is_done_while_looking_is_done_to_what_is_looked_at() {
     hand.key(KeyCode::Space, none);
     assert_eq!(hand.app.seen(), None);
 }
+
+#[test]
+fn an_archive_is_gone_into_looked_in_and_copied_from_and_never_changed() {
+    let scratch = Scratch::new("in-tar");
+    let (none, ctrl) = (Modifiers::NONE, Modifiers::CTRL);
+    let tar = archive::tests::tar();
+    std::fs::write(scratch.0.join("a.tar"), &tar).unwrap();
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::End, none);
+    hand.key(KeyCode::ArrowUp, none);
+    hand.key(KeyCode::Space, none);
+    assert!(hand.app.seen().unwrap().1.starts_with("deep/\ndocs/\n"));
+    hand.key(KeyCode::Enter, none);
+    assert_eq!(hand.dir(), scratch.0.join("a.tar"));
+    assert_eq!(hand.rows(), ["deep", "docs", "trap", "abs.txt", "top.txt"]);
+    hand.key(KeyCode::ArrowDown, none);
+    hand.key(KeyCode::Enter, none);
+    assert_eq!(hand.rows(), ["a.txt", "again.txt", "link"]);
+    hand.key(KeyCode::Space, none);
+    assert_eq!(hand.app.seen().unwrap().1, "from the archive");
+    hand.key(KeyCode::End, none);
+    assert_eq!(hand.app.seen().unwrap().1, "This is a link to /etc/passwd");
+    hand.key(KeyCode::Escape, none);
+    // Nothing that would change it does anything, and it says so.
+    for (code, held) in [
+        (KeyCode::Delete, none),
+        (KeyCode::Delete, Modifiers::SHIFT),
+        (KeyCode::F2, none),
+        (KeyCode::X, ctrl),
+        (KeyCode::V, ctrl),
+        (KeyCode::N, ctrl.set(Modifiers::SHIFT, true)),
+    ] {
+        hand.key(code, held);
+        assert!(hand.app.jobs.is_empty() && hand.app.dialog.is_none());
+        let (_, said) = hand.app.notice.clone().unwrap();
+        assert!(said.starts_with("Nothing in an archive"), "{said}");
+    }
+    // A link is not followed out of it; a file is opened as a copy.
+    hand.key(KeyCode::Enter, none);
+    hand.work();
+    assert!(
+        hand.status().starts_with("That is a link"),
+        "{}",
+        hand.status()
+    );
+    hand.key(KeyCode::Home, none);
+    hand.key(KeyCode::Enter, none);
+    hand.work();
+    hand.give(&[]);
+    assert_eq!(hand.status(), "opened a.txt");
+    let copy = hand.app.taken_out.last().unwrap().clone();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "from the archive");
+    assert!(std::fs::metadata(&copy).unwrap().permissions().readonly());
+    // Copied, and pasted outside. Going up is out of it, to where it is.
+    hand.key(KeyCode::C, ctrl);
+    hand.key(KeyCode::Backspace, none);
+    hand.key(KeyCode::Backspace, none);
+    assert_eq!(hand.dir(), scratch.0);
+    hand.key(KeyCode::V, ctrl);
+    hand.work();
+    let out = scratch.0.join("a.txt");
+    assert_eq!(std::fs::read_to_string(out).unwrap(), "from the archive");
+    assert!(hand.rows().contains(&"a.txt".to_owned()));
+    // What was only for opening goes with the program.
+    let beside = copy.with_file_name("saved by someone");
+    std::fs::write(&beside, "work").unwrap();
+    hand.app.stop_jobs();
+    assert!(!copy.exists() && beside.exists());
+    std::fs::remove_dir_all(beside.parent().unwrap()).unwrap();
+    assert_eq!(std::fs::read(scratch.0.join("a.tar")).unwrap(), tar);
+}

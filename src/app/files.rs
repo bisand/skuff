@@ -12,9 +12,10 @@ use denise_ui::widgets::{
 };
 
 use super::{App, Command, Message};
+use crate::archive;
 use crate::clipboard::Clip;
 use crate::folder::{self, Key, name_of};
-use crate::ops::{Answer, Job, News, Question, Report, Work};
+use crate::ops::{self, Answer, Job, News, Question, Report, Work};
 use crate::programs::Program;
 
 /// What a button in a dialog says.
@@ -65,11 +66,14 @@ impl App {
         !self.is_working()
     }
 
-    /// Ends what is being done, leaving no file half-way.
+    /// Ends what is being done, leaving no file half-way, nor any that was only
+    /// taken out of an archive to be opened.
     pub fn stop_jobs(&mut self) {
         // All told first, and then waited for.
         self.jobs.iter().for_each(Job::stop);
         self.jobs.clear();
+        // Not what somebody saved beside them.
+        ops::unmake(std::mem::take(&mut self.taken_out).iter());
     }
 
     pub(super) fn start(&mut self, work: Work) {
@@ -85,7 +89,7 @@ impl App {
                 match job.news.try_recv() {
                     Ok(News::Asks(question)) => self.asked.push_back(question),
                     Ok(News::Done(report)) => {
-                        done.push((job.undoing, report));
+                        done.push((job.undoing, job.opening, report));
                         return false;
                     }
                     Err(TryRecvError::Empty) => return true,
@@ -94,6 +98,7 @@ impl App {
                         let problem = Some("something went wrong in Skuff".to_owned());
                         done.push((
                             job.undoing,
+                            job.opening,
                             Report {
                                 problems: 1,
                                 problem,
@@ -106,8 +111,12 @@ impl App {
             }
         });
         let ended = !done.is_empty();
-        for (undoing, report) in done {
-            self.done(undoing, report);
+        for (undoing, opening, report) in done {
+            if opening {
+                self.taken_out(report);
+            } else {
+                self.done(undoing, report);
+            }
         }
         if ended {
             self.lay_out_status();
@@ -133,17 +142,12 @@ impl App {
     }
 
     fn done(&mut self, undoing: bool, report: Report) {
+        let problem = problem(&report);
         if !undoing && !report.steps.is_empty() {
             self.undo.push(report.steps);
         }
-        self.notice = match report.problem {
-            Some(first) => {
-                let more = match report.problems {
-                    0 | 1 => String::new(),
-                    n => format!("  (and {} more)", n - 1),
-                };
-                Some((Role::Error, format!("{first}{more}")))
-            }
+        self.notice = match problem {
+            Some(problem) => Some((Role::Error, problem)),
             None if report.stopped => Some((
                 Role::BaseContent,
                 "Stopped. What was finished is still there; Ctrl+Z takes it back".into(),
@@ -235,6 +239,15 @@ impl App {
         let tab = self.panes[self.active].tab();
         let (dir, chosen) = (tab.dir.clone(), tab.chosen());
         let one = tab.selected_entry().map(|e| dir.join(&e.name));
+        let changes = !matches!(command, Command::Copy | Command::CopyOver | Command::Undo);
+        if changes && archive::split(&dir).is_some() {
+            let said = match command {
+                Command::OpenWith => "Copy it out of the archive first",
+                _ => "Nothing in an archive can be changed, only copied out of it",
+            };
+            self.notice = Some((Role::BaseContent, said.into()));
+            return;
+        }
         let needs_some = !matches!(command, Command::Paste | Command::NewFolder | Command::Undo);
         if needs_some && chosen.is_empty() {
             return;
@@ -258,6 +271,11 @@ impl App {
                 let Some(to) = other else {
                     return;
                 };
+                if archive::split(&to).is_some() {
+                    let said = "Nothing can be put in an archive";
+                    self.notice = Some((Role::BaseContent, said.into()));
+                    return;
+                }
                 self.start(if command == Command::CopyOver {
                     Work::Copy { from: chosen, to }
                 } else {
@@ -352,6 +370,57 @@ impl App {
         (self.opener)(files, with, self.unopened.0.clone());
     }
 
+    /// Opens files that are in an archive: copies of them, which go when Skuff
+    /// does.
+    pub(super) fn take_out_to_open(&mut self, from: Vec<PathBuf>) {
+        let names = (0..).map(|n| format!("skuff-{}-{n}", std::process::id()));
+        let mut dirs = names.map(|name| std::env::temp_dir().join(name));
+        // Nobody else's, and nothing that is there already.
+        let made = dirs.find_map(|dir| match ops::make_folder(&dir, 0o700) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+            made => Some(made.map(|()| dir)),
+        });
+        match made {
+            Some(Ok(to)) => {
+                self.taken_out.push(to.clone());
+                self.start(Work::Copy { from, to });
+                if let Some(job) = self.jobs.last_mut() {
+                    (job.verb, job.opening) = ("Taking out", true);
+                }
+            }
+            Some(Err(e)) => {
+                let said = format!("{}: {e}", these(&from));
+                self.notice = Some((Role::Error, said));
+            }
+            None => {}
+        }
+    }
+
+    /// Opens what was taken out to be.
+    fn taken_out(&mut self, report: Report) {
+        let problem = problem(&report);
+        let mut files = report.made;
+        self.taken_out.extend(files.iter().cloned());
+        // Where a link leads is for who made the archive to say, and not to open.
+        files.retain(|file| std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()));
+        for file in &files {
+            // So that a program says it, and not that work in it is lost.
+            if let Ok(meta) = std::fs::metadata(file) {
+                let mut kept = meta.permissions();
+                kept.set_readonly(true);
+                let _ = std::fs::set_permissions(file, kept);
+            }
+        }
+        if !report.stopped && !files.is_empty() {
+            self.open_files(files, None);
+        } else if !report.stopped {
+            self.notice = Some((Role::BaseContent, "That is a link, and not a file".into()));
+        }
+        if let Some(problem) = problem {
+            self.notice = Some((Role::Error, problem));
+        }
+    }
+
     /// Finds what there is to open them with, on a thread: other programs are
     /// asked.
     fn look_for_programs(&mut self, files: Vec<PathBuf>) {
@@ -433,14 +502,16 @@ impl App {
         let split = self.is_split();
         let some = !self.panes[index].tab().marked.is_empty();
         let one = self.panes[index].tab().marked.len() == 1;
+        // In an archive there is only looking, and copying out of it.
+        let free = archive::split(&self.panes[index].tab().dir).is_none();
         let mut rows = vec![
             Some(("Open", "Enter", some, Command::Open)),
-            Some(("Open with…", "Cmd+Enter", some, Command::OpenWith)),
+            Some(("Open with…", "Cmd+Enter", some && free, Command::OpenWith)),
             Some(("Preview", "Space", some, Command::Look)),
             None,
-            Some(("Cut", "Cmd+X", some, Command::Cut)),
+            Some(("Cut", "Cmd+X", some && free, Command::Cut)),
             Some(("Copy", "Cmd+C", some, Command::Copy)),
-            Some(("Paste", "Cmd+V", true, Command::Paste)),
+            Some(("Paste", "Cmd+V", free, Command::Paste)),
             None,
         ];
         if split {
@@ -454,17 +525,17 @@ impl App {
                 Some((
                     "Move to the other pane",
                     "Shift+F6",
-                    some,
+                    some && free,
                     Command::MoveOver,
                 )),
                 None,
             ]);
         }
         rows.extend([
-            Some(("Rename…", "F2", one, Command::Rename)),
-            Some(("Move to the trash", "Delete", some, Command::Trash)),
+            Some(("Rename…", "F2", one && free, Command::Rename)),
+            Some(("Move to the trash", "Delete", some && free, Command::Trash)),
             None,
-            Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
+            Some(("New folder…", "Cmd+Shift+N", free, Command::NewFolder)),
             Some(("Undo", "Cmd+Z", !self.undo.is_empty(), Command::Undo)),
         ]);
         let anchor = self.panes[index].nodes.table;
@@ -821,6 +892,15 @@ impl App {
             }
         }
     }
+}
+
+/// What went wrong in a job, if anything did.
+fn problem(report: &Report) -> Option<String> {
+    let first = report.problem.as_ref()?;
+    Some(match report.problems {
+        0 | 1 => first.clone(),
+        n => format!("{first}  (and {} more)", n - 1),
+    })
 }
 
 /// The program on each row of the list; the headings have none.

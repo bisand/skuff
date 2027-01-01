@@ -23,6 +23,7 @@ use denise_ui::widgets::{
 };
 use denise_ui::{NodeId, TabEvent, Tabs, Ui};
 
+use crate::archive;
 use crate::clipboard::{Clip, Clipboard};
 use crate::crumbs::Crumbs;
 use crate::folder::{self, Key};
@@ -220,6 +221,9 @@ pub struct App {
     /// Said in the status bar until the next thing is done.
     notice: Option<(Role, String)>,
     jobs: Vec<Job>,
+    /// What was taken out of archives to be opened, each in a folder that comes
+    /// before it.
+    taken_out: Vec<PathBuf>,
     /// When they were last looked at.
     looked_ms: u64,
     /// Questions they have, until there is room for one.
@@ -325,6 +329,7 @@ impl App {
             stop,
             notice: None,
             jobs: Vec::new(),
+            taken_out: Vec::new(),
             looked_ms: 0,
             asked: VecDeque::new(),
             dialog: None,
@@ -977,17 +982,19 @@ impl App {
         self.show_status();
     }
 
-    /// Goes into the folder on this row, or opens the file on it, and any other
-    /// files marked with it.
+    /// Goes into the folder or the archive on this row, or opens the file on it
+    /// and any other files marked with it.
     fn open(&mut self, index: usize, row: usize) {
         self.close_look();
         let tab = self.panes[index].tab();
         let Some(entry) = tab.entry(row) else {
             return;
         };
-        if entry.folder {
-            let dir = tab.dir.join(&entry.name);
-            tab.go(dir);
+        let path = tab.dir.join(&entry.name);
+        // An archive in another is a file there.
+        let archive = || archive::split(&path).is_some_and(|(at, _)| at == path);
+        if entry.folder || archive() {
+            tab.go(path);
             return;
         }
         let rows = if tab.marked.contains(&row) {
@@ -1001,7 +1008,11 @@ impl App {
             .map(|e| tab.dir.join(&e.name))
             .collect();
         if self.few_enough(&files) {
-            self.open_files(files, None);
+            if archive::split(&self.panes[index].tab().dir).is_some() {
+                self.take_out_to_open(files);
+            } else {
+                self.open_files(files, None);
+            }
         }
     }
 

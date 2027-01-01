@@ -24,6 +24,9 @@ pub struct Entry {
 
 /// Reads `dir`, in no particular order.
 pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
+    if let Some((archive, inside)) = crate::archive::split(dir) {
+        return crate::archive::read(&archive, &inside);
+    }
     let mut entries = Vec::new();
     for found in std::fs::read_dir(dir)? {
         let found = found?;

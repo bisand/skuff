@@ -4,6 +4,7 @@
 //! showing it, one of which is chosen when it is built (see `Cargo.toml`).
 
 mod app;
+mod archive;
 mod clipboard;
 #[cfg(all(feature = "console", target_os = "linux"))]
 mod console;
@@ -39,7 +40,7 @@ usage: skuff [FOLDER]
 
 Shows FOLDER, or the home folder.
 
-  Enter, double-click   open a folder, or a file in its own program
+  Enter, double-click   open a folder or an archive, or a file in its own program
   Ctrl+Enter            open with another program
   Space                 look at it, and then at the next with the arrows;
                         Space or Escape closes, PageDown reads on in a text

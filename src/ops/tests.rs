@@ -335,3 +335,92 @@ fn moving_to_another_disk_takes_away_only_what_arrived() {
     assert!(!info.exists());
     drop(scratch);
 }
+
+#[test]
+fn what_is_copied_out_of_an_archive_is_all_there_and_led_nowhere() {
+    let scratch = Scratch::new("take-out");
+    let (archive, to) = (scratch.0.join("a.tar"), scratch.0.join("to"));
+    fs::write(&archive, archive::tests::tar()).unwrap();
+    #[cfg(target_os = "macos")]
+    let (mark, none) = ("com.apple.quarantine", rustix::fs::XattrFlags::empty());
+    #[cfg(target_os = "macos")]
+    rustix::fs::setxattr(&archive, mark, b"0081;;Test;", none).unwrap();
+    fs::create_dir(&to).unwrap();
+    fs::write(to.join("top.txt"), "mine").unwrap();
+    let from = || -> Vec<PathBuf> {
+        let names = ["top.txt", "docs", "trap", "gone"];
+        names.iter().map(|name| archive.join(name)).collect()
+    };
+    let copy = |from| Work::Copy {
+        from,
+        to: to.clone(),
+    };
+    let report = run(copy(from()), Answer::KeepBoth);
+    assert_eq!(report.problems, 1, "{:?}", report.problem);
+    assert!(report.problem.unwrap().starts_with("gone: "));
+    let out = [
+        "docs/",
+        "docs/a.txt=from the archive",
+        "docs/again.txt=from the archive",
+        "docs/link -> /etc/passwd",
+        "top 2.txt=new",
+        "top.txt=mine",
+        "trap/",
+        "trap/inside=trapped",
+    ];
+    assert_eq!(tree(&to), out);
+    #[cfg(target_os = "macos")]
+    for path in ["docs", "docs/a.txt", "docs/again.txt", "top 2.txt"] {
+        // From the internet, and so is what was in it; and a copy of that.
+        let (at, copy) = (to.join(path), scratch.0.join("copy"));
+        assert!(
+            rustix::fs::getxattr(&at, mark, &mut [0; 99][..]).is_ok(),
+            "{path}"
+        );
+        fs::create_dir(&copy).unwrap();
+        run(
+            Work::Copy {
+                from: vec![at],
+                to: copy.clone(),
+            },
+            Answer::Stop,
+        );
+        let at = copy.join(Path::new(path).file_name().unwrap());
+        assert!(
+            rustix::fs::getxattr(&at, mark, &mut [0; 99][..]).is_ok(),
+            "{path}"
+        );
+        fs::remove_dir_all(&copy).unwrap();
+    }
+    let meta = fs::metadata(to.join("docs/a.txt")).unwrap();
+    let day = Duration::from_secs(1_000_000_000);
+    assert_eq!(meta.modified().unwrap(), std::time::UNIX_EPOCH + day);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &str| fs::metadata(to.join(path)).unwrap().permissions().mode();
+        assert_eq!(mode("docs/a.txt") & 0o7777, 0o750, "and not as its owner");
+        assert_eq!(mode("docs") & 0o700, 0o700);
+    }
+    // Once more, into what is there; and only what is new is to be taken back.
+    fs::remove_file(to.join("docs/a.txt")).unwrap();
+    fs::write(to.join("docs/mine"), "mine").unwrap();
+    let report = run(copy(vec![archive.join("docs")]), Answer::Replace);
+    assert_eq!(report.problems, 0, "{:?}", report.problem);
+    assert_eq!(text(to.join("docs/a.txt")), "from the archive");
+    assert_eq!(text(to.join("docs/mine")), "mine");
+    let made = |step: &Step| matches!(step, Step::Made(path) if path.ends_with("docs/a.txt"));
+    assert!(report.steps.iter().any(made), "{:?}", report.steps);
+    let moved = |step: &Step| matches!(step, Step::Moved { .. });
+    assert!(!report.steps.iter().any(moved), "{:?}", report.steps);
+    // Nowhere but on the disk.
+    let report = run(
+        Work::Copy {
+            from: vec![archive.join("docs")],
+            to: archive.join("trap"),
+        },
+        Answer::Stop,
+    );
+    assert_eq!((report.problems, report.made.len()), (1, 0));
+    assert_eq!(fs::read(&archive).unwrap(), archive::tests::tar());
+}
