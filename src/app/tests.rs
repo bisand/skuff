@@ -818,3 +818,88 @@ fn the_keys_and_the_drive_say_whether_it_is_copied() {
     let note = hand.row(0, 3);
     assert_eq!(hand.drag(note, last), "Copy note.txt to two");
 }
+
+#[cfg(feature = "window")]
+#[test]
+fn files_from_another_program_are_dropped_as_the_desktop_says() {
+    let (scratch, other) = (Scratch::new("here"), Scratch::new("there"));
+    let mut hand = Hand::at(&scratch);
+    let (theirs, two) = (vec![other.0.join("one")], hand.row(0, 1));
+    let away = hand.row(0, 6);
+    let app = &mut hand.app;
+    assert_eq!(app.held_over(&theirs, two, None, 0), Some(false));
+    assert!(app.hand_over().is_none() && !app.is_handed_over());
+    assert_eq!(hand.beside(), "Move one to two");
+    hand.app.held_elsewhere(0);
+    assert_eq!(hand.beside(), "");
+    assert!(!hand.app.is_dragging());
+
+    // From the folder that is shown there is nothing to do, unless it is asked for.
+    let mine = vec![scratch.0.join("one")];
+    assert_eq!(hand.app.held_over(&mine, away, Some(false), 0), None);
+    assert_eq!(hand.beside(), "one");
+    hand.app.dropped(away, false);
+    assert!(!hand.app.is_working());
+
+    // What it would be is said all the same, and is not what is done.
+    assert_eq!(hand.app.held_over(&theirs, two, Some(true), 0), Some(false));
+    assert_eq!(hand.beside(), "Copy one to two");
+    hand.app.dropped(two, true);
+    hand.work();
+    assert_eq!(hand.beside(), "");
+    assert!(scratch.0.join("two/one/deep").is_dir() && other.0.join("one/deep").is_dir());
+}
+
+#[cfg(feature = "window")]
+#[test]
+fn a_drag_is_handed_over_once_and_may_end_elsewhere() {
+    let scratch = Scratch::new("handed");
+    let mut hand = Hand::at(&scratch);
+    assert!(hand.app.hand_over().is_none());
+    let (note, two) = (hand.row(0, 2), hand.row(0, 1));
+    hand.drag(note, two);
+    let (paths, pixels, size) = hand.app.hand_over().unwrap();
+    assert_eq!(paths, [scratch.0.join("note.txt")]);
+    assert_eq!(pixels.len(), (size.width * size.height) as usize);
+    // Nothing where the pointer is, and something beside it.
+    assert_eq!((pixels[0], pixels[pixels.len() - 1] >> 24), (0, 0xff));
+    assert!(hand.app.hand_over().is_none() && hand.app.is_handed_over());
+    assert_eq!(hand.beside(), "Move note.txt to two");
+    hand.app.held_elsewhere(hand.now);
+    hand.key(KeyCode::ControlLeft, NONE);
+    assert_eq!(hand.beside(), "");
+    assert!(hand.app.is_handed_over());
+
+    std::fs::remove_file(scratch.0.join("note.txt")).unwrap();
+    hand.app.dropped_elsewhere(hand.now);
+    assert!(!hand.app.is_handed_over());
+    assert_eq!(hand.app.next_wake_ms(), Some(hand.now + 500));
+    hand.give(&[]);
+    assert_eq!(hand.rows(), ["one", "two"]);
+}
+
+#[test]
+fn a_list_scrolls_while_something_is_held_at_its_edge() {
+    let scratch = Scratch::new("edge");
+    for n in 0..40 {
+        std::fs::write(scratch.0.join(format!("z{n}")), "").unwrap();
+    }
+    let mut hand = Hand::at(&scratch);
+    let list = hand.app.panes[0].nodes.table;
+    let bottom = hand.app.ui.bounds(list).unwrap().bottom() - 4;
+    let (note, edge) = (hand.row(0, 2), Point::new(hand.row(0, 0).x, bottom));
+    hand.drag(note, edge);
+    let scroll = |hand: &Hand| {
+        let table: &Table<Message> = hand.app.ui.widget(list).unwrap();
+        table.scroll()
+    };
+    // A second goes by with each.
+    assert_eq!(scroll(&hand), 0);
+    hand.give(&[]);
+    hand.give(&[]);
+    assert_eq!(scroll(&hand), 2);
+    let position = hand.row(0, 4);
+    hand.give(&[InputEvent::PointerMoved { position }]);
+    hand.give(&[]);
+    assert_eq!((scroll(&hand), hand.app.drag_wake_ms()), (2, None));
+}

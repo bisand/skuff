@@ -1,9 +1,12 @@
 //! In a window, on any desktop.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use denise::{DamageTracker, Frame, InputEvent, Rect, Size};
-use denise_winit::{DeniseApp, Waker, WindowConfig, run_with};
+use denise::{DamageTracker, Frame, InputEvent, Point, Rect, Size};
+use denise_winit::{
+    DeniseApp, Drag, DropAction, FilesOver, Picture, Waker, WindowConfig, run_with,
+};
 
 use crate::app::App;
 use crate::{Start, tab};
@@ -77,12 +80,50 @@ impl DeniseApp for Window {
     }
 
     fn next_frame_in(&self) -> Option<Duration> {
-        let wake = self.app.ui.next_wake_ms()?;
+        let wake = self.app.next_wake_ms()?;
         Some(Duration::from_millis(wake.saturating_sub(self.now())))
     }
 
     fn set_waker(&mut self, waker: Waker) {
         // One window, so nothing has set it before.
         let _ = tab::WAKE.set(Box::new(move || waker.wake()));
+    }
+
+    fn drags_files(&self) -> bool {
+        true
+    }
+
+    fn take_drag(&mut self) -> Option<Drag> {
+        let (files, pixels, size) = self.app.hand_over()?;
+        let picture = Some(Picture { pixels, size });
+        Some(Drag { files, picture })
+    }
+
+    fn still_dragging(&self) -> bool {
+        self.app.is_handed_over()
+    }
+
+    fn drag_ended(&mut self) {
+        self.app.dropped_elsewhere(self.now());
+    }
+
+    fn files_over(&mut self, over: &FilesOver<'_>) -> Option<DropAction> {
+        let settled = over.settled.map(|action| action == DropAction::Copy);
+        let copy = self
+            .app
+            .held_over(over.files, over.at, settled, self.now())?;
+        Some(if copy {
+            DropAction::Copy
+        } else {
+            DropAction::Move
+        })
+    }
+
+    fn files_left(&mut self) {
+        self.app.held_elsewhere(self.now());
+    }
+
+    fn files_dropped(&mut self, _: Vec<PathBuf>, at: Point, action: DropAction) {
+        self.app.dropped(at, action == DropAction::Copy);
     }
 }

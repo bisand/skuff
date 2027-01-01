@@ -223,6 +223,8 @@ pub struct App {
     /// What the pointer has hold of, and the card and the words beside it.
     hold: Option<Hold>,
     held: (NodeId, NodeId),
+    /// When to read the folders again, after another program was given files.
+    look_again_ms: Option<u64>,
     /// What the rows of the open menu do.
     menu: Vec<Option<Command>>,
     clipboard: Clipboard,
@@ -322,6 +324,7 @@ impl App {
             dialog: None,
             hold: None,
             held,
+            look_again_ms: None,
             menu: Vec::new(),
             clipboard: Clipboard::new(),
             pasting: None,
@@ -355,6 +358,13 @@ impl App {
     pub fn is_loading(&self) -> bool {
         let mut tabs = self.panes.iter().flat_map(|p| &p.tabs);
         self.offer.is_some() || self.pasting.is_some() || tabs.any(Tab::is_loading)
+    }
+
+    /// When to be updated again, if nothing happens.
+    pub fn next_wake_ms(&self) -> Option<u64> {
+        let own = [self.drag_wake_ms(), self.look_again_ms];
+        let all = own.into_iter().chain([self.ui.next_wake_ms()]);
+        all.flatten().min()
     }
 
     fn is_split(&self) -> bool {
@@ -748,6 +758,12 @@ impl App {
             }
         }
         self.ui.tick(now_ms);
+        self.scroll_drag(now_ms);
+        if self.look_again_ms.take_if(|then| now_ms >= *then).is_some() {
+            for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
+                tab.refresh(Vec::new());
+            }
+        }
         self.settle();
         self.show_crumbs();
 

@@ -324,12 +324,12 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "denise"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 
 [[package]]
 name = "denise-drm"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
  "drm 0.15.0",
@@ -340,7 +340,7 @@ dependencies = [
 [[package]]
 name = "denise-evdev"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
  "denise-layout",
@@ -350,7 +350,7 @@ dependencies = [
 [[package]]
 name = "denise-fbdev"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "bytemuck",
  "denise",
@@ -360,7 +360,7 @@ dependencies = [
 [[package]]
 name = "denise-layout"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
 ]
@@ -368,7 +368,7 @@ dependencies = [
 [[package]]
 name = "denise-macos"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
  "objc2 0.6.5",
@@ -383,7 +383,7 @@ dependencies = [
 [[package]]
 name = "denise-render"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
 ]
@@ -391,7 +391,7 @@ dependencies = [
 [[package]]
 name = "denise-text"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
  "denise-render",
@@ -401,7 +401,7 @@ dependencies = [
 [[package]]
 name = "denise-ui"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
  "denise-render",
@@ -411,7 +411,7 @@ dependencies = [
 [[package]]
 name = "denise-winit"
 version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#805359936910336eea4553887c3e35dec646c787"
+source = "git+https://github.com/bisand/denise?branch=file-browser-needs#8ba2f30cd7f3ff4f0d79867ed9e526438f366d09"
 dependencies = [
  "denise",
  "denise-macos",
@@ -422,6 +422,7 @@ dependencies = [
  "objc2-io-surface",
  "objc2-quartz-core 0.3.2",
  "softbuffer",
+ "wayland-client",
  "winit",
 ]
 

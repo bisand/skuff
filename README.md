@@ -4,7 +4,7 @@ A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
 macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 *Skuff* is Norwegian for a drawer.
 
-**It is young.** It copies, moves, renames, throws away and opens files, but does not drag them to other programs yet.
+**It is young.** It copies, moves, renames, throws away and opens files, but has no previews and no search yet.
 
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
@@ -15,6 +15,7 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Files copied or cut here can be pasted in other programs, and theirs here
 - Drag files into a folder, the other pane, a step of the path or a place at the
   side; what letting go will do is said beside the pointer
+- On Wayland, drag them to other programs too, and theirs here
 - Nothing is written over: a name that is taken is asked about, and what is
   replaced goes to the trash
 - Folders are read in the background, so a dead network share does not freeze it
@@ -44,6 +45,10 @@ adding one.
 - *Open with…* does not change which program is the usual one
 - What is cut is moved to or from other programs on Wayland only. Elsewhere
   they copy it, and nothing is lost
+- On X11, macOS and Windows files are dragged only inside Skuff
+- Some Wayland desktops, sway among them, keep the keyboard to themselves during
+  a drag. There <kbd>Ctrl</kbd> and <kbd>Shift</kbd> count only if they are
+  held before it starts
 - On Wayland what was copied can be pasted for as long as Skuff runs
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*; on Windows not at all yet
@@ -53,8 +58,8 @@ adding one.
 
 ## What comes next
 
-1. Dragging to and from other programs
-2. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
+1. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
+2. Dragging to and from other programs on X11, macOS and Windows
 
 ## Where things are
 

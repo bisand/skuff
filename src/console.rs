@@ -60,7 +60,7 @@ pub fn run(start: Start) -> Result<(), Error> {
         } else {
             IDLE
         };
-        if let Some(wake) = app.ui.next_wake_ms() {
+        if let Some(wake) = app.next_wake_ms() {
             wait = wait.min(Duration::from_millis(wake.saturating_sub(now())));
         }
         input.wait(Some(wait))?;

@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use denise::{ElementState, InputEvent, KeyCode, Modifiers, Point, PointerButton, Rect};
+#[cfg(feature = "window")]
+use denise::{BufferAge, Frame, PixelFormat};
+use denise::{ElementState, InputEvent, KeyCode, Modifiers, Point, PointerButton, Rect, Size};
 use denise_ui::widgets::{Label, List, Panel, Table};
 use denise_ui::{NodeId, Offer};
 
@@ -31,7 +33,25 @@ pub struct Drag {
     paths: Vec<PathBuf>,
     at: Point,
     held: Modifiers,
+    /// Whether the desktop says that they are copied, if it has a say.
+    settled: Option<bool>,
+    whose: Whose,
+    /// When to scroll the list they are held at the edge of.
+    scroll_ms: Option<u64>,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "window"), expect(dead_code))]
+enum Whose {
+    Ours,
+    /// And the desktop has been told, so that they can go to other programs.
+    Known,
+    /// They are from another program.
+    Theirs,
+}
+
+/// Where nothing is.
+const AWAY: Point = Point::new(-1, -1);
 
 /// What is held down to have a copy, and to have none left behind: what other
 /// file browsers have for it.
@@ -110,17 +130,7 @@ impl App {
                 modifiers,
             } => {
                 (drag.at, drag.held) = (position, modifiers);
-                let to = self.where_to();
-                if let Some(Hold::Dragging(Drag { paths: from, .. })) = self.let_go()
-                    && let Some((copy, to)) = to
-                {
-                    self.notice = None;
-                    self.start(if copy {
-                        Work::Copy { from, to }
-                    } else {
-                        Work::Move { from, to }
-                    });
-                }
+                self.drop_here();
                 return true;
             }
             InputEvent::Key {
@@ -172,7 +182,7 @@ impl App {
         self.ui.handle(&[InputEvent::PointerButton {
             button: PointerButton::Left,
             state: ElementState::Up,
-            position: Point::new(-1, -1),
+            position: AWAY,
             modifiers: Modifiers::NONE,
         }]);
         let tab = self.panes[pane].tab();
@@ -186,8 +196,11 @@ impl App {
             self.hold = Some(Hold::Dragging(Drag {
                 from,
                 paths,
-                at: Point::new(-1, -1),
+                at: AWAY,
                 held,
+                settled: None,
+                whose: Whose::Ours,
+                scroll_ms: None,
             }));
         }
         self.show_status();
@@ -202,6 +215,15 @@ impl App {
     /// Whether letting go now copies, and the folder it is to. `None` where
     /// nothing would come of it.
     fn where_to(&self) -> Option<(bool, PathBuf)> {
+        let Some(Hold::Dragging(Drag { settled, .. })) = self.hold else {
+            return None;
+        };
+        let (copy, to) = self.wish()?;
+        Some((settled.unwrap_or(copy), to))
+    }
+
+    /// The same, if it is for Skuff alone to say.
+    fn wish(&self) -> Option<(bool, PathBuf)> {
         let Some(Hold::Dragging(drag)) = &self.hold else {
             return None;
         };
@@ -210,6 +232,67 @@ impl App {
             || !drag.held.contains(MOVE) && self.drive_of(&drag.from) != self.drive_of(&to);
         let inside_itself = drag.paths.iter().any(|path| to.starts_with(path));
         (!inside_itself && (copy || to != drag.from)).then_some((copy, to))
+    }
+
+    /// Does what is said beside the pointer.
+    fn drop_here(&mut self) {
+        let to = self.where_to();
+        let Some(Hold::Dragging(drag)) = self.let_go() else {
+            return;
+        };
+        if let Some((copy, to)) = to
+            && (copy || to != drag.from)
+        {
+            self.notice = None;
+            let from = drag.paths;
+            self.start(if copy {
+                Work::Copy { from, to }
+            } else {
+                Work::Move { from, to }
+            });
+        }
+    }
+
+    /// Scrolls the list at whose edge they are held: while they are, a desktop
+    /// does not let the wheel be heard.
+    pub(super) fn scroll_drag(&mut self, now_ms: u64) {
+        let Some(Hold::Dragging(Drag { at, scroll_ms, .. })) = self.hold else {
+            return;
+        };
+        let row = i32::from(self.style().size_px) * 2;
+        let edge = (0..self.panes.len()).find_map(|pane| {
+            let list = self.list(pane);
+            let bounds = self.ui.bounds(list).filter(|_| self.is_over(list, at))?;
+            // Above the first row are the headings.
+            let up = at.y < bounds.y + row * 2;
+            (up || at.y >= bounds.bottom() - row).then_some(if up { -1.0 } else { 1.0 })
+        });
+        let next_ms = match (edge, scroll_ms) {
+            (None, _) => None,
+            // Not at once, or nothing could be let go of there.
+            (Some(_), None) => Some(now_ms + 500),
+            (Some(_), Some(then)) if now_ms < then => Some(then),
+            (Some(delta_y), Some(_)) => {
+                self.ui.handle(&[InputEvent::PointerScroll {
+                    delta_x: 0.0,
+                    delta_y,
+                    position: at,
+                }]);
+                self.keep_scroll();
+                self.show_drag();
+                Some(now_ms + 150)
+            }
+        };
+        if let Some(Hold::Dragging(drag)) = &mut self.hold {
+            drag.scroll_ms = next_ms;
+        }
+    }
+
+    pub(super) fn drag_wake_ms(&self) -> Option<u64> {
+        match &self.hold {
+            Some(Hold::Dragging(drag)) => drag.scroll_ms,
+            _ => None,
+        }
     }
 
     /// The folder that is under `at`: one in a list, or else the one the list is
@@ -257,22 +340,20 @@ impl App {
         let Some(Hold::Dragging(drag)) = &self.hold else {
             return;
         };
+        if drag.at == AWAY {
+            return;
+        }
         let (at, what) = (drag.at, these(&drag.paths));
+        let theirs = drag.whose == Whose::Theirs;
         let said = match to {
-            Some((copy, to)) => {
+            Some((copy, to)) if copy || to != drag.from => {
                 let doing = if copy { "Copy" } else { "Move" };
                 format!("{doing} {what} to {}", short(&name_of(&to)))
             }
-            None => what,
+            _ => what,
         };
-        let (style, (card, label)) = (self.style(), self.held);
-        let em = i32::from(style.size_px);
-        if let Some(label) = self.ui.widget_mut::<Label>(label) {
-            label.set_style(style);
-            label.set_text(said);
-        }
-        let wide = self.ui.measure(label, Offer::NOTHING).width.unwrap_or(0);
-        let (width, height) = (wide + em, em * 2);
+        let Size { width, height } = self.write_card(said);
+        let (em, width, height) = (height as i32 / 2, width as i32, height as i32);
         // Never under the pointer, where it would hide what is pointed at.
         let beside = |at: i32, size: i32, room: u32| {
             let after = at + em;
@@ -283,11 +364,137 @@ impl App {
             }
         };
         let x = beside(at.x, width, self.size.width).max(0);
-        let y = beside(at.y, height, self.size.height);
+        // Another program has a picture of its own, which hangs from the pointer.
+        let above = at.y - em / 2 - height;
+        let y = if theirs && above >= 0 {
+            above
+        } else {
+            beside(at.y, height, self.size.height)
+        };
+        let card = self.held.0;
         self.ui.set_layout(card, Rect::new(x, y, width, height));
-        self.ui
-            .set_layout(label, Rect::new(em / 2, 0, wide, height));
         self.ui.set_visible(card, true);
+    }
+
+    /// Writes on the card, and says how large it has to be.
+    fn write_card(&mut self, said: String) -> Size {
+        let (style, label) = (self.style(), self.held.1);
+        let em = i32::from(style.size_px);
+        if let Some(label) = self.ui.widget_mut::<Label>(label) {
+            label.set_style(style);
+            label.set_text(said);
+        }
+        let wide = self.ui.measure(label, Offer::NOTHING).width.unwrap_or(0);
+        self.ui
+            .set_layout(label, Rect::new(em / 2, 0, wide, em * 2));
+        Size::new((wide + em) as u32, em as u32 * 2)
+    }
+}
+
+/// Dragging that the desktop sees to, to and from other programs. It says the
+/// same things that the pointer does when it is Skuff's own.
+#[cfg(feature = "window")]
+impl App {
+    /// What the desktop is to drag, and a picture of it: once for each drag.
+    pub fn hand_over(&mut self) -> Option<(Vec<PathBuf>, Vec<u32>, Size)> {
+        let Some(Hold::Dragging(drag)) = &mut self.hold else {
+            return None;
+        };
+        if drag.whose != Whose::Ours {
+            return None;
+        }
+        drag.whose = Whose::Known;
+        let paths = drag.paths.clone();
+        let (pixels, size) = self.picture(these(&paths));
+        self.show_drag();
+        Some((paths, pixels, size))
+    }
+
+    /// Whether what was handed over is still held.
+    pub fn is_handed_over(&self) -> bool {
+        matches!(&self.hold, Some(Hold::Dragging(drag)) if drag.whose == Whose::Known)
+    }
+
+    /// The card with this on it, beside where the pointer is.
+    fn picture(&mut self, said: String) -> (Vec<u32>, Size) {
+        let card = self.write_card(said);
+        let (wide, tall) = (card.width as usize, card.height as usize);
+        let at = Rect::new(0, 0, card.width as i32, card.height as i32);
+        self.ui.set_layout(self.held.0, at);
+        self.ui.set_visible(self.held.0, true);
+        let mut drawn = vec![0; wide * tall];
+        let (format, age) = (PixelFormat::Xrgb8888, BufferAge::Undefined);
+        if let Ok(mut frame) = Frame::new(&mut drawn, card, card.width, format, age) {
+            self.ui.paint(&mut frame);
+        }
+        let beside = tall / 2;
+        let size = Size::new((wide + beside) as u32, (tall + beside) as u32);
+        let mut pixels = vec![0; (wide + beside) * beside];
+        for row in drawn.chunks_exact(wide) {
+            pixels.resize(pixels.len() + beside, 0);
+            pixels.extend(row.iter().map(|pixel| pixel | 0xff00_0000));
+        }
+        (pixels, size)
+    }
+
+    /// Files are held at `at`, and the desktop has settled on whether they are
+    /// copied, or not yet. Whether they would be if it were not asked; `None`
+    /// where nothing would come of it.
+    pub fn held_over(
+        &mut self,
+        paths: &[PathBuf],
+        at: Point,
+        settled: Option<bool>,
+        now_ms: u64,
+    ) -> Option<bool> {
+        if self.dialog.is_some() || self.ui.popup_open() {
+            return None;
+        }
+        if !self.is_dragging() {
+            self.hold = Some(Hold::Dragging(Drag {
+                from: paths.first()?.parent()?.to_path_buf(),
+                paths: paths.to_vec(),
+                at,
+                held: Modifiers::NONE,
+                settled,
+                whose: Whose::Theirs,
+                scroll_ms: None,
+            }));
+        }
+        if let Some(Hold::Dragging(drag)) = &mut self.hold {
+            (drag.at, drag.settled) = (at, settled);
+        }
+        self.pass(&InputEvent::PointerMoved { position: at }, now_ms);
+        self.show_drag();
+        self.wish().map(|(copy, _)| copy)
+    }
+
+    /// They are somewhere else now.
+    pub fn held_elsewhere(&mut self, now_ms: u64) {
+        if let Some(Hold::Dragging(drag)) = &mut self.hold {
+            (drag.at, drag.settled) = (AWAY, None);
+            if drag.whose == Whose::Theirs {
+                self.let_go();
+            }
+            self.ui.set_visible(self.held.0, false);
+            self.pass(&InputEvent::PointerLeft, now_ms);
+        }
+    }
+
+    /// They were let go of here.
+    pub fn dropped(&mut self, at: Point, copy: bool) {
+        if let Some(Hold::Dragging(drag)) = &mut self.hold {
+            (drag.at, drag.settled) = (at, Some(copy));
+            self.drop_here();
+        }
+    }
+
+    /// They were let go of in another program, or nowhere.
+    pub fn dropped_elsewhere(&mut self, now_ms: u64) {
+        self.let_go();
+        // shortcut: if they are moved and it takes longer than this they are
+        // shown until the folder is read again, unless folders come to be watched.
+        self.look_again_ms = Some(now_ms + 500);
     }
 }
 
