@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use crate::archive;
 use crate::folder::{self, Entry, View};
+use crate::search::{self, Found};
 
 /// Wakes the screen when a folder has been read, where that has to be asked for.
 pub static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -28,6 +30,16 @@ struct Loading {
     answer: Receiver<io::Result<(PathBuf, Vec<Entry>)>>,
 }
 
+/// A search on its way.
+struct Search {
+    answer: Receiver<Found>,
+    /// Nothing has been heard of it, and what was shown before still is.
+    fresh: bool,
+}
+
+/// A folder, and what was searched for in it, if anything was.
+type Visit = (PathBuf, String);
+
 pub struct Tab {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
@@ -38,13 +50,21 @@ pub struct Tab {
     pub selected: Option<usize>,
     /// The rows marked, which is what is done something to.
     pub marked: Vec<usize>,
+    /// Whether the filter is for what is in the folders below as well. Then
+    /// `entries` are what has been found, each named by the way to it.
+    pub deep: bool,
+    /// How many folders could not be searched, and whether there is more than
+    /// is shown.
+    pub unread: usize,
+    pub more: bool,
+    searching: Option<Search>,
     /// Names to mark once the folder has been read again.
     wanted: Vec<OsString>,
     /// The first row on screen.
     pub scroll: usize,
     pub error: Option<String>,
-    back: Vec<PathBuf>,
-    forward: Vec<PathBuf>,
+    back: Vec<Visit>,
+    forward: Vec<Visit>,
     loading: Option<Loading>,
 }
 
@@ -57,6 +77,10 @@ impl Tab {
             view: View::default(),
             selected: None,
             marked: Vec::new(),
+            deep: false,
+            unread: 0,
+            more: false,
+            searching: None,
             wanted: Vec::new(),
             scroll: 0,
             error: None,
@@ -87,7 +111,11 @@ impl Tab {
     }
 
     pub fn is_loading(&self) -> bool {
-        self.loading.is_some()
+        self.loading.is_some() || self.is_searching()
+    }
+
+    pub fn is_searching(&self) -> bool {
+        self.searching.is_some()
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -99,7 +127,8 @@ impl Tab {
     }
 
     pub fn go(&mut self, dir: PathBuf) {
-        let by = if dir == self.dir {
+        // Out of a search is somewhere else, and Back leads into it again.
+        let by = if dir == self.dir && !self.deep {
             Move::Again
         } else {
             Move::To
@@ -108,15 +137,92 @@ impl Tab {
     }
 
     pub fn again(&mut self) {
-        self.load(self.dir.clone(), Move::Again);
+        if self.deep {
+            let keep = self.kept();
+            self.search(keep);
+        } else {
+            self.load(self.dir.clone(), Move::Again);
+        }
+    }
+
+    /// Takes the filter to be for the folders below as well, until the tab goes
+    /// somewhere.
+    pub fn search_below(&mut self) {
+        if !self.deep {
+            self.deep = true;
+            if !self.view.filter.is_empty() {
+                self.search(Vec::new());
+            }
+        }
+    }
+
+    /// Goes to the folder that what was found is in, and marks it there.
+    pub fn show_in_folder(&mut self) {
+        let found = self.selected_entry().filter(|_| self.deep);
+        let Some(path) = found.map(|entry| self.dir.join(&entry.name)) else {
+            return;
+        };
+        if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
+            self.go(dir.to_path_buf());
+            self.wanted = vec![name.to_owned()];
+        }
+    }
+
+    /// Searches from the start, and marks these if they are found. Until then
+    /// nothing is: what is done is done to what somebody chose.
+    fn search(&mut self, wanted: Vec<OsString>) {
+        self.loading.take_if(|loading| loading.by == Move::Again);
+        (self.wanted, self.error) = (wanted, None);
+        (self.selected, self.scroll) = (None, 0);
+        self.marked.clear();
+        let (dir, view) = (self.dir.clone(), self.view.clone());
+        self.listen(move |tell| search::below(&dir, &view.filter, view.hidden, tell));
+    }
+
+    /// Runs `work` on a thread of its own, until it is done or there is another.
+    fn listen(&mut self, work: impl FnOnce(&mut dyn FnMut(Found) -> bool) + Send + 'static) {
+        let (send, answer) = channel();
+        std::thread::spawn(move || {
+            work(&mut |found| {
+                let heard = send.send(found).is_ok();
+                if heard && let Some(wake) = WAKE.get() {
+                    wake();
+                }
+                heard
+            });
+        });
+        self.searching = Some(Search {
+            answer,
+            fresh: true,
+        });
     }
 
     /// Reads the folder again after something has been done in it, and marks
     /// these names if they are there. On its way elsewhere, it is left to go.
     pub fn refresh(&mut self, names: Vec<OsString>) {
-        if self.loading.as_ref().is_none_or(|l| l.by == Move::Again) {
+        if self.loading.as_ref().is_some_and(|l| l.by != Move::Again) {
+            return;
+        }
+        if !self.deep {
             self.wanted = names;
             self.again();
+        } else if self.is_searching() || archive::split(&self.dir).is_some() {
+            let keep = if names.is_empty() { self.kept() } else { names };
+            self.search(keep);
+        } else {
+            // What was found is only looked at again: to search a whole disk
+            // for what one thing done has changed would take too long.
+            let (dir, entries) = (self.dir.clone(), self.entries.clone());
+            let (unread, more) = (self.unread, self.more);
+            self.wanted.clone_from(&names);
+            self.listen(move |tell| {
+                tell(Found {
+                    entries: search::again(&dir, entries, names),
+                    unread,
+                    more,
+                    done: true,
+                });
+            });
         }
     }
 
@@ -127,13 +233,13 @@ impl Tab {
     }
 
     pub fn back(&mut self) {
-        if let Some(dir) = self.back.last() {
+        if let Some((dir, _)) = self.back.last() {
             self.load(dir.clone(), Move::Back);
         }
     }
 
     pub fn forward(&mut self) {
-        if let Some(dir) = self.forward.last() {
+        if let Some((dir, _)) = self.forward.last() {
             self.load(dir.clone(), Move::Forward);
         }
     }
@@ -153,11 +259,65 @@ impl Tab {
             }
         });
         self.error = None;
+        if by != Move::Again {
+            self.wanted.clear();
+        }
         self.loading = Some(Loading { dir, by, answer });
     }
 
-    /// Takes up a folder that has been read. Returns whether anything changed.
+    /// Takes up what has been read and found. Returns whether anything changed.
     pub fn poll(&mut self) -> bool {
+        let found = self.hear();
+        self.hear_folder() || found
+    }
+
+    fn hear(&mut self) -> bool {
+        let Some(search) = &mut self.searching else {
+            return false;
+        };
+        let (mut heard, mut done) = (Vec::new(), false);
+        while !done {
+            match search.answer.try_recv() {
+                Ok(found) => {
+                    done = found.done;
+                    heard.push(found);
+                }
+                Err(TryRecvError::Empty) => break,
+                // It fell over, which its thread has said on stderr.
+                Err(TryRecvError::Disconnected) => done = true,
+            }
+        }
+        if heard.is_empty() && !done {
+            return false;
+        }
+        let fresh = std::mem::take(&mut search.fresh);
+        let mut keep = self.kept();
+        if !self.wanted.is_empty() && (fresh || keep.is_empty()) {
+            keep.clone_from(&self.wanted);
+        }
+        if fresh {
+            self.entries.clear();
+            (self.unread, self.more) = (0, false);
+        }
+        for found in heard {
+            self.entries.extend(found.entries);
+            self.unread += found.unread;
+            self.more |= found.more;
+        }
+        if done {
+            self.searching = None;
+            self.wanted.clear();
+        }
+        let was = self.selected;
+        self.arrange(keep);
+        // What is found above the one chosen does not push it off the screen.
+        if let (Some(was), Some(now)) = (was, self.selected) {
+            self.scroll = (self.scroll + now).saturating_sub(was);
+        }
+        true
+    }
+
+    fn hear_folder(&mut self) -> bool {
         let Some(loading) = self.loading.as_ref() else {
             return false;
         };
@@ -184,40 +344,58 @@ impl Tab {
         // The same row after reading the folder again, and after going up the
         // folder that was come out of.
         let keep = match by {
-            Move::Again if self.wanted.is_empty() => self.kept(),
-            Move::Again => std::mem::take(&mut self.wanted),
+            _ if !self.wanted.is_empty() => std::mem::take(&mut self.wanted),
+            Move::Again => self.kept(),
             _ => child_towards(&dir, &self.dir).into_iter().collect(),
         };
         let left = std::mem::replace(&mut self.dir, dir);
+        if by == Move::Again {
+            self.entries = entries;
+            self.arrange(keep);
+            return;
+        }
+        let searched = std::mem::take(&mut self.view.filter);
+        let left = (left, if self.deep { searched } else { String::new() });
+        let mut search = String::new();
         match by {
+            // Out of a search for nothing is no way gone.
+            Move::To if left.0 == self.dir && left.1.is_empty() => {}
             Move::To => {
-                self.back.push(left);
+                self.back.push(left.clone());
                 self.forward.clear();
             }
             Move::Back => {
-                self.back.pop();
-                self.forward.push(left);
+                search = self.back.pop().map_or(search, |visit| visit.1);
+                self.forward.push(left.clone());
             }
             Move::Forward => {
-                self.forward.pop();
-                self.back.push(left);
+                search = self.forward.pop().map_or(search, |visit| visit.1);
+                self.back.push(left.clone());
             }
             Move::Again => {}
         }
-        if by != Move::Again {
-            self.view.filter.clear();
-            self.scroll = 0;
-            self.selected = None;
-            self.wanted.clear();
-        }
+        self.scroll = 0;
+        self.selected = None;
+        self.searching = None;
+        self.deep = !search.is_empty();
+        self.view.filter = search;
         self.entries = entries;
         self.arrange(keep);
+        if self.deep {
+            let from = left.0.strip_prefix(&self.dir).ok();
+            self.search(from.map(Into::into).into_iter().collect());
+        }
     }
 
     /// Changes what is shown and how, keeping the row chosen if it still is.
     pub fn review(&mut self, change: impl FnOnce(&mut View)) {
-        let keep = self.kept();
+        let mut keep = self.kept();
+        let (filter, hidden) = (self.view.filter.clone(), self.view.hidden);
         change(&mut self.view);
+        if self.deep && (filter, hidden) != (self.view.filter.clone(), self.view.hidden) {
+            keep.clear();
+            self.search(Vec::new());
+        }
         self.arrange(keep);
     }
 
@@ -246,6 +424,11 @@ impl Tab {
             // Something for the arrow keys to start from: where they were, if
             // what was there is gone.
             .or_else(|| {
+                // In a search that is for a hand to choose: a moment later it
+                // would be something else.
+                if self.deep && self.selected.is_none() {
+                    return None;
+                }
                 let last = self.shown.len().checked_sub(1)?;
                 Some(self.selected.unwrap_or(0).min(last))
             });
@@ -254,10 +437,18 @@ impl Tab {
         }
     }
 
-    /// What is marked, as paths.
+    /// What is marked, as paths. What is in a folder that is marked as well goes
+    /// where that goes.
     pub fn chosen(&self) -> Vec<PathBuf> {
-        let entries = self.marked.iter().filter_map(|&row| self.entry(row));
-        entries.map(|e| self.dir.join(&e.name)).collect()
+        let names = || {
+            let entries = self.marked.iter().filter_map(|&row| self.entry(row));
+            entries.map(|entry| Path::new(&entry.name))
+        };
+        let all: HashSet<&Path> = names().collect();
+        names()
+            .filter(|name| !name.ancestors().skip(1).any(|above| all.contains(above)))
+            .map(|name| self.dir.join(name))
+            .collect()
     }
 
     pub fn entry(&self, row: usize) -> Option<&Entry> {

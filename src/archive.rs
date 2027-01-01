@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek};
 use std::ops::Bound::{Included, Unbounded};
@@ -18,7 +19,7 @@ use std::time::{Duration, SystemTime};
 use ruzstd::decoding::errors::{FrameDecoderError, ReadFrameHeaderError};
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 
-use crate::folder::{Entry, printable};
+use crate::folder::{Entry, name_of};
 
 const ENDINGS: [&str; 8] = [
     ".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.zst", ".tzst",
@@ -83,18 +84,33 @@ pub fn read(archive: &Path, inside: &Path) -> io::Result<Vec<Entry>> {
     let here = index
         .under(inside)
         .filter(|(p, _)| p.parent() == Some(inside));
-    let entry = |(path, item): (&PathBuf, &Item)| {
-        let name = path.file_name().unwrap_or_default().to_owned();
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_owned();
+    Ok(here.map(|(path, item)| item.entry(name(path))).collect())
+}
+
+/// All that is below the folder `inside` of an archive, by the way from there.
+pub fn below(archive: &Path, inside: &Path) -> io::Result<Vec<(PathBuf, Entry)>> {
+    let index = index(archive)?;
+    let all = index.under(inside).filter_map(|(path, item)| {
+        let way = path.strip_prefix(inside).ok()?.to_path_buf();
+        let entry = item.entry(way.clone().into());
+        (!way.as_os_str().is_empty()).then_some((way, entry))
+    });
+    Ok(all.collect())
+}
+
+impl Item {
+    fn entry(&self, name: OsString) -> Entry {
+        let label = name_of(Path::new(&name));
         Entry {
-            label: printable(&name.to_string_lossy()),
-            folder: item.kind == Kind::Folder,
-            size: (item.kind == Kind::File).then_some(item.size),
-            modified: item.modified,
-            hidden: name.as_encoded_bytes().starts_with(b"."),
+            folder: self.kind == Kind::Folder,
+            size: (self.kind == Kind::File).then_some(self.size),
+            modified: self.modified,
+            hidden: label.starts_with('.'),
+            label,
             name,
         }
-    };
-    Ok(here.map(entry).collect())
+    }
 }
 
 impl Index {

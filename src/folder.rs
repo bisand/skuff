@@ -10,7 +10,8 @@ use std::time::SystemTime;
 /// One thing in a folder.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    /// Its name as the system has it, for making a path of.
+    /// Its name as the system has it, for making a path of. For one that was
+    /// searched for, the way to it from where that began.
     pub name: OsString,
     /// Its name as shown: see [`printable`].
     pub label: String,
@@ -30,28 +31,31 @@ pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for found in std::fs::read_dir(dir)? {
         let found = found?;
-        // Of what a link points at, or of the link itself where that is gone.
-        // Something deleted since it was listed has neither, and is still named.
-        let meta = std::fs::metadata(found.path())
-            .or_else(|_| found.metadata())
-            .ok();
-        let name = found.file_name();
-        let dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
-        let folder = dir && !crate::opener::is_program(Path::new(&name));
-        entries.push(Entry {
-            label: printable(&name.to_string_lossy()),
-            folder,
-            size: meta.as_ref().filter(|_| !dir).map(std::fs::Metadata::len),
-            modified: meta.as_ref().and_then(|m| m.modified().ok()),
-            hidden: is_hidden(&found),
-            name,
-        });
+        entries.push(entry(&found.path(), found.file_name(), is_hidden(&found)));
     }
     Ok(entries)
 }
 
+/// What is at `path`, to be listed as `name`.
+pub fn entry(path: &Path, name: OsString, hidden: bool) -> Entry {
+    // Of what a link points at, or of the link itself where that is gone.
+    // Something deleted since it was listed has neither, and is still named.
+    let meta = std::fs::metadata(path)
+        .or_else(|_| std::fs::symlink_metadata(path))
+        .ok();
+    let dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
+    Entry {
+        label: name_of(Path::new(&name)),
+        folder: dir && !crate::opener::is_program(path),
+        size: meta.as_ref().filter(|_| !dir).map(std::fs::Metadata::len),
+        modified: meta.as_ref().and_then(|m| m.modified().ok()),
+        hidden,
+        name,
+    }
+}
+
 #[cfg(windows)]
-fn is_hidden(entry: &std::fs::DirEntry) -> bool {
+pub fn is_hidden(entry: &std::fs::DirEntry) -> bool {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN: u32 = 0x2;
     entry
@@ -60,7 +64,7 @@ fn is_hidden(entry: &std::fs::DirEntry) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_hidden(entry: &std::fs::DirEntry) -> bool {
+pub fn is_hidden(entry: &std::fs::DirEntry) -> bool {
     entry.file_name().as_encoded_bytes().starts_with(b".")
 }
 
@@ -86,10 +90,6 @@ pub enum Key {
     Name,
     Size,
     Modified,
-}
-
-impl Key {
-    pub const ALL: [Self; 3] = [Self::Name, Self::Size, Self::Modified];
 }
 
 /// Which entries are shown, and how.

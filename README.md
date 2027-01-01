@@ -4,11 +4,14 @@ A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
 macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 *Skuff* is Norwegian for a drawer.
 
-**It is young.** It copies, moves, renames, throws away and opens files, but has no search yet.
+**It is young.** It finds, copies, moves, renames, throws away and opens files, and little else.
 
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
 - Type to filter; sort by name, size or date
+- Search the folders below by name (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>).
+  What is found can be opened, looked at, copied, moved and thrown away like
+  anything else, or shown in its folder, and Back leads to the search again
 - <kbd>Space</kbd> shows what is in a picture, a text or a folder without opening
   it, and the arrows go on to the next
 - Archives open as folders (zip, and tar with gzip, xz or zstd): look at what is
@@ -47,6 +50,11 @@ adding one.
 
 ## What it does not do
 
+- A search is for a part of a name, not for what is in a file. It shows the
+  first 10 000, does not follow links or look in archives it comes past, and
+  leaves out what is hidden until <kbd>Ctrl</kbd>+<kbd>H</kbd>. On a Mac it
+  leaves out other programs' own folders in the Library too
+- What a search found is renamed one at a time
 - Archives are read and never changed, and none is made. One in another is a
   file until it is copied out, and one with a password is only listed
 - All of a packed tar file is read to know what is in it, so a big one takes a
@@ -72,7 +80,7 @@ adding one.
 
 ## What comes next
 
-1. Search
+1. Searching for what is in files
 2. Dragging to and from other programs on X11, macOS and Windows
 
 ## Where things are
@@ -81,6 +89,7 @@ adding one.
 |---|---|
 | `src/folder.rs` | Reading a folder, sorting, filtering |
 | `src/archive.rs` | What is in an archive, as if it were a folder |
+| `src/search.rs` | Looking for a name in a folder and all below it |
 | `src/tab.rs` | One tab: its history and its background reading |
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
 | `src/clipboard.rs` | What is to be pasted, shared with other programs |

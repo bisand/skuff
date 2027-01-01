@@ -16,6 +16,7 @@ mod ops;
 mod places;
 mod preview;
 mod programs;
+mod search;
 mod tab;
 mod trash;
 #[cfg(all(feature = "window", not(all(feature = "console", target_os = "linux"))))]
@@ -47,6 +48,8 @@ Shows FOLDER, or the home folder.
   Backspace, Alt+Up     the folder above
   Alt+Left, Alt+Right   back and forward
   any letter, Ctrl+F    filter by name; Escape clears it
+  Ctrl+Shift+F          search the folders below by name; Escape leaves, and
+                        Shift+Enter shows what was found in its folder
   Ctrl+L                type a path
   Ctrl+T, W, Tab        new tab, close it, the next one
   F3, F6                two panes, the other pane

@@ -160,9 +160,13 @@ impl App {
         self.look_for_places();
         // Every tab: which folders a job has been in is more than its ends.
         for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
-            let made = report.made.iter();
-            let here = made.filter(|path| path.parent() == Some(&tab.dir));
-            tab.refresh(here.filter_map(|p| p.file_name()).map(Into::into).collect());
+            let here = |path: &PathBuf| {
+                let way = path.strip_prefix(&tab.dir).ok()?;
+                // In a search, what is further down is there as well.
+                (tab.deep || way.components().count() == 1).then(|| way.into())
+            };
+            let here = report.made.iter().filter_map(here).collect();
+            tab.refresh(here);
         }
     }
 
@@ -290,6 +294,11 @@ impl App {
             Command::NewFolder => self.ask(Asking::NewFolder(dir)),
             Command::Rename => match one {
                 Some(path) if chosen.len() == 1 => self.ask(Asking::Rename(path)),
+                // Those are in many folders, and each has names of its own.
+                _ if self.panes[self.active].tab().deep => {
+                    let said = "What a search found can only be renamed one at a time";
+                    self.notice = Some((Role::BaseContent, said.into()));
+                }
                 _ => match Renaming::new(self.panes[self.active].tab()) {
                     Ok(renaming) => self.ask(Asking::RenameAll(renaming)),
                     Err(name) => {
@@ -512,12 +521,22 @@ impl App {
             Some(("Open", "Enter", some, Command::Open)),
             Some(("Open with…", "Cmd+Enter", some && free, Command::OpenWith)),
             Some(("Preview", "Space", some, Command::Look)),
+        ];
+        if self.panes[index].tab().deep {
+            rows.push(Some((
+                "Show in its folder",
+                "Shift+Enter",
+                some,
+                Command::InFolder,
+            )));
+        }
+        rows.extend([
             None,
             Some(("Cut", "Cmd+X", some && free, Command::Cut)),
             Some(("Copy", "Cmd+C", some, Command::Copy)),
             Some(("Paste", "Cmd+V", free, Command::Paste)),
             None,
-        ];
+        ]);
         if split {
             rows.extend([
                 Some((
@@ -564,6 +583,7 @@ impl App {
         let rows = [
             Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
             Some(("New tab", "Cmd+T", true, Command::NewTab)),
+            Some(("Search below…", "Cmd+Shift+F", true, Command::Search)),
             None,
             Some(("Paste", "Cmd+V", true, Command::Paste)),
             Some(("Undo", "Cmd+Z", undo, Command::Undo)),

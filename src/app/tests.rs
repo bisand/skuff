@@ -1121,3 +1121,98 @@ fn several_are_renamed_at_once_as_they_are_shown() {
     assert!(scratch.0.join("IMG_3.jpeg").exists());
     assert!(!scratch.0.join("Trip 01.jpeg").exists());
 }
+
+#[test]
+fn a_search_finds_what_is_below_and_back_leads_into_it_again() {
+    let scratch = Scratch::new("search");
+    std::fs::write(scratch.0.join("one/deep/notes.md"), "x").unwrap();
+    let mut hand = Hand::at(&scratch);
+    hand.type_in("note");
+    assert_eq!(hand.rows(), ["note.txt"]);
+    // What is typed already is what is searched for.
+    hand.key(KeyCode::F, Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(hand.rows(), ["note.txt", "notes.md"]);
+    assert_eq!(hand.status(), "2 found");
+    assert!(hand.marked().is_empty(), "nobody chose anything");
+    // Enter goes to the list and opens nothing; the next one does.
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.marked(), ["note.txt"]);
+    hand.key(KeyCode::ArrowDown, NONE);
+    let way = Path::new("one").join("deep").join("notes.md");
+    let said = format!("2 found  ·  {}  ·  1 B", way.display());
+    assert_eq!(hand.status(), said);
+    hand.key(KeyCode::Enter, NONE);
+    hand.give(&[]);
+    assert_eq!(hand.status(), "opened notes.md");
+
+    hand.key(KeyCode::Enter, Modifiers::SHIFT);
+    assert_eq!(hand.dir(), scratch.0.join("one/deep"));
+    assert_eq!(hand.marked(), ["notes.md"]);
+    hand.key(KeyCode::ArrowLeft, Modifiers::ALT);
+    assert_eq!(hand.dir(), scratch.0);
+    assert_eq!(hand.rows(), ["note.txt", "notes.md"]);
+    // Out of it is the folder as it was, and Back is into it once more.
+    hand.key(KeyCode::Escape, NONE);
+    assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
+    hand.key(KeyCode::ArrowLeft, Modifiers::ALT);
+    assert_eq!(hand.rows().len(), 2);
+    hand.key(KeyCode::ArrowRight, Modifiers::ALT);
+    assert_eq!(hand.rows().len(), 3);
+    // Cleared by hand, it is the folder too.
+    hand.key(KeyCode::F, Modifiers::CTRL | Modifiers::SHIFT);
+    hand.type_in("deep");
+    assert_eq!(hand.rows(), ["deep"]);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.key(KeyCode::Backspace, NONE);
+    assert_eq!(hand.rows().len(), 3);
+}
+
+#[test]
+fn what_a_search_found_is_done_things_to_where_it_is() {
+    let scratch = Scratch::new("search-work");
+    for way in ["one/x1", "one/deep/x2", "two/x3"] {
+        std::fs::write(scratch.0.join(way), way).unwrap();
+    }
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::F, Modifiers::CTRL | Modifiers::SHIFT);
+    hand.type_in("x");
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.rows(), ["note.txt", "x1", "x2", "x3"]);
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::F2, NONE);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.type_in("x0");
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    assert!(scratch.0.join("two/x0").exists());
+    assert_eq!(hand.rows(), ["note.txt", "x0", "x1", "x2"]);
+    assert_eq!(hand.marked(), ["x0"]);
+    // Every one has names of its own about it.
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.key(KeyCode::F2, NONE);
+    assert!(hand.app.dialog.is_none());
+    assert!(hand.status().contains("one at a time"));
+
+    // A folder and what is in it are one thing to take away.
+    hand.key(KeyCode::F, Modifiers::CTRL | Modifiers::SHIFT);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.type_in("e");
+    hand.key(KeyCode::Enter, NONE);
+    assert_eq!(hand.rows(), ["deep", "one", "note.txt"]);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    let tab = hand.app.panes[0].tab();
+    assert_eq!(
+        tab.chosen(),
+        [scratch.0.join("one"), scratch.0.join("note.txt")]
+    );
+    hand.key(KeyCode::Home, NONE);
+    hand.key(KeyCode::Delete, Modifiers::SHIFT);
+    hand.key(KeyCode::Tab, NONE);
+    let dialog = hand.app.dialog.as_ref().unwrap();
+    assert!(matches!(&dialog.asking, files::Asking::Delete(paths)
+        if *paths == [scratch.0.join("one/deep")]));
+    hand.app.choose(Choice::Yes);
+    hand.work();
+    assert!(!scratch.0.join("one/deep").exists() && scratch.0.join("one/x1").exists());
+    assert_eq!(hand.rows(), ["one", "note.txt"]);
+}
