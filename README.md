@@ -39,6 +39,22 @@ cargo run --release                    # a window
 cargo run --release -- ~/Documents     # looking at a folder
 ```
 
+On Linux, for the desktop to list it, and to offer it for opening folders:
+
+```sh
+sudo install -Dm755 target/release/skuff /usr/local/bin/skuff
+sudo install -Dm644 desktop/skuff.desktop -t /usr/local/share/applications
+sudo install -Dm644 desktop/skuff.svg -t /usr/local/share/icons/hicolor/scalable/apps
+sudo update-desktop-database /usr/local/share/applications
+```
+
+If no program has been chosen for opening folders, this may make it Skuff. To
+choose it, or another by its name, for your account only:
+
+```sh
+xdg-mime default skuff.desktop inode/directory
+```
+
 On a text console, as root or in the `video` and `input` groups:
 
 ```sh

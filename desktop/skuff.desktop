@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Skuff
+GenericName=File manager
+Comment=Find, open, copy and move files
+Exec=skuff %f
+Icon=skuff
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;directory;browse;
+StartupNotify=false
+StartupWMClass=skuff
