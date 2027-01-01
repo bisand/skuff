@@ -473,6 +473,11 @@ mod tests {
         let dir = &scratch.0;
         fs::write(dir.join("one/deep/Notes.md"), "x").unwrap();
         fs::create_dir(dir.join(".git")).unwrap();
+        if cfg!(windows) {
+            let mut attrib = std::process::Command::new("attrib");
+            let done = attrib.arg("+h").arg(dir.join(".git")).status();
+            assert!(done.unwrap().success());
+        }
         fs::write(dir.join(".git/note"), "x").unwrap();
         // Round and round, if it were gone into.
         #[cfg(unix)]

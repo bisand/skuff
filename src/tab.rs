@@ -513,7 +513,12 @@ pub mod tests {
                 std::fs::create_dir_all(dir.join(inner)).unwrap();
             }
             std::fs::write(dir.join("note.txt"), "hello").unwrap();
-            std::fs::write(dir.join(".hidden"), "").unwrap();
+            let mut hidden = std::fs::File::options();
+            // Where the dot before its name does not hide it.
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::attributes(&mut hidden, 0x2);
+            hidden.write(true).create(true).truncate(true);
+            hidden.open(dir.join(".hidden")).unwrap();
             Self(dir)
         }
     }

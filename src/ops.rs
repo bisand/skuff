@@ -962,8 +962,20 @@ fn keep_origin(from: &Path, to: &Path) {
 /// Gives `to` a time, if there is one. A disk that cannot keep it is no reason
 /// to have no copy.
 fn keep_time(to: &Path, at: Option<std::time::SystemTime>) {
+    let mut options = File::options();
+    #[cfg(not(windows))]
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const WRITE_ATTRIBUTES: u32 = 0x100;
+        // Or a folder cannot be opened.
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options.access_mode(WRITE_ATTRIBUTES);
+        options.custom_flags(BACKUP_SEMANTICS);
+    }
     if let Some(at) = at
-        && let Ok(file) = File::open(to)
+        && let Ok(file) = options.open(to)
     {
         let _ = file.set_modified(at);
     }

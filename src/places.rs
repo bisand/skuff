@@ -166,7 +166,7 @@ fn drives() -> Vec<Place> {
     places
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -183,7 +183,6 @@ mod tests {
         assert_eq!(dir("DESKTOP"), None);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_drive_says_how_much_room_it_has_and_a_folder_is_not_asked() {
         let places = [

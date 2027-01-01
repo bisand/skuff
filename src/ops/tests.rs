@@ -71,6 +71,7 @@ const SKIPPED: [&str; 4] = [
     "file.txt=from b",
 ];
 
+#[cfg_attr(windows, ignore = "needs the trash")]
 #[test]
 fn every_answer_loses_nothing_and_undo_puts_it_all_back() {
     for take in [false, true] {
@@ -218,6 +219,7 @@ fn a_stopped_copy_leaves_no_half_of_a_file() {
     assert!(big.exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn deleting_a_link_leaves_what_it_points_at() {
     let (_scratch, a, b) = two("delete");
@@ -353,9 +355,11 @@ fn what_is_copied_out_of_an_archive_is_all_there_and_led_nowhere() {
         to: to.clone(),
     };
     let report = run(copy(from()), Answer::KeepBoth);
-    assert_eq!(report.problems, 1, "{:?}", report.problem);
+    // On Windows no link is made, and that is said.
+    let links = cfg!(unix);
+    assert_eq!(report.problems, 2 - usize::from(links));
     assert!(report.problem.unwrap().starts_with("gone: "));
-    let out = [
+    let mut out = vec![
         "docs/",
         "docs/a.txt=from the archive",
         "docs/again.txt=from the archive",
@@ -365,6 +369,7 @@ fn what_is_copied_out_of_an_archive_is_all_there_and_led_nowhere() {
         "trap/",
         "trap/inside=trapped",
     ];
+    out.retain(|line| links || !line.contains(" -> "));
     assert_eq!(tree(&to), out);
     #[cfg(target_os = "macos")]
     for path in ["docs", "docs/a.txt", "docs/again.txt", "top 2.txt"] {
@@ -403,7 +408,9 @@ fn what_is_copied_out_of_an_archive_is_all_there_and_led_nowhere() {
     fs::remove_file(to.join("docs/a.txt")).unwrap();
     fs::write(to.join("docs/mine"), "mine").unwrap();
     let report = run(copy(vec![archive.join("docs")]), Answer::Replace);
-    assert_eq!(report.problems, 0, "{:?}", report.problem);
+    // Nor is there a trash there for what is replaced, and both are kept.
+    let refused = if links { 0 } else { 2 };
+    assert_eq!(report.problems, refused, "{:?}", report.problem);
     assert_eq!(text(to.join("docs/a.txt")), "from the archive");
     assert_eq!(text(to.join("docs/mine")), "mine");
     let made = |step: &Step| matches!(step, Step::Made(path) if path.ends_with("docs/a.txt"));

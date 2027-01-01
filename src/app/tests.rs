@@ -279,6 +279,7 @@ impl Hand {
 
 const NONE: Modifiers = Modifiers::NONE;
 
+#[cfg_attr(windows, ignore = "needs the trash")]
 #[test]
 fn a_new_folder_and_a_rename_are_typed_chosen_and_undone() {
     let scratch = Scratch::new("naming");
@@ -377,6 +378,7 @@ fn a_copy_is_pasted_again_and_a_cut_only_once() {
     assert_eq!(hand.rows(), all);
 }
 
+#[cfg_attr(windows, ignore = "needs the trash")]
 #[test]
 fn the_trash_gives_back_and_deleting_asks_first() {
     let scratch = Scratch::new("throw");
@@ -1032,11 +1034,12 @@ fn an_archive_is_gone_into_looked_in_and_copied_from_and_never_changed() {
     // A link is not followed out of it; a file is opened as a copy.
     hand.key(KeyCode::Enter, none);
     hand.work();
-    assert!(
-        hand.status().starts_with("That is a link"),
-        "{}",
-        hand.status()
-    );
+    let refused = if cfg!(unix) {
+        "That is a link"
+    } else {
+        "link: links cannot"
+    };
+    assert!(hand.status().starts_with(refused), "{}", hand.status());
     hand.key(KeyCode::Home, none);
     hand.key(KeyCode::Enter, none);
     hand.work();
