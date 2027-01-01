@@ -12,6 +12,7 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Opens files in the program your desktop has for them, or in another you choose
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
+- Files copied or cut here can be pasted in other programs, and theirs here
 - Nothing is written over: a name that is taken is asked about, and what is
   replaced goes to the trash
 - Folders are read in the background, so a dead network share does not freeze it
@@ -39,6 +40,9 @@ adding one.
 
 - On a bare screen, with no desktop, there is nothing to open files with
 - *Open with…* does not change which program is the usual one
+- What is cut is moved to or from other programs on Wayland only. Elsewhere
+  they copy it, and nothing is lost
+- On Wayland what was copied can be pasted for as long as Skuff runs
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*; on Windows not at all yet
 - Copies keep permissions and times, but not extended attributes
@@ -47,7 +51,7 @@ adding one.
 
 ## What comes next
 
-1. The desktop: the file clipboard, dragging
+1. Dragging, within Skuff and to other programs
 2. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
 
 ## Where things are
@@ -57,6 +61,7 @@ adding one.
 | `src/folder.rs` | Reading a folder, sorting, filtering |
 | `src/tab.rs` | One tab: its history and its background reading |
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
+| `src/clipboard.rs` | What is to be pasted, shared with other programs |
 | `src/opener.rs` | Opening files in other programs |
 | `src/programs.rs` | Which programs there are to open a file with |
 | `src/trash.rs` | The trash |

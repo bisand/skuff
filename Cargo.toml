@@ -12,12 +12,14 @@ publish = false
 #   cargo run --no-default-features --features console    the screen itself, Linux only
 [features]
 default = ["window"]
-window = ["dep:denise-winit"]
+window = ["dep:denise-winit", "dep:arboard", "dep:percent-encoding", "dep:wl-clipboard-rs"]
 console = ["dep:denise-drm", "dep:denise-evdev", "dep:denise-fbdev", "dep:signal-hook"]
 
 [dependencies]
 # The theme file Alpymist's own windows read, so a theme chosen there is worn here.
 alpymist-theme = { git = "https://github.com/bisand/alpymist" }
+# The clipboard of every desktop but Wayland's, which it does not tell a cut from a copy on.
+arboard = { version = "3.7", default-features = false, optional = true }
 # Only for the machine's time zone, which std does not know.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 denise = { version = "0.33.1", features = ["std"] }
@@ -34,6 +36,9 @@ rustix = { version = "1", features = ["fs", "process"] }
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 # What a desktop entry says to run, and which terminal it runs in.
 alpymist-core = { git = "https://github.com/bisand/alpymist" }
+# Wayland's clipboard, in the words other file browsers use.
+percent-encoding = { version = "2.3", optional = true }
+wl-clipboard-rs = { version = "0.9.5", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 denise-drm = { version = "0.33.1", optional = true }

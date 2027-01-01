@@ -17,6 +17,8 @@ impl Hand {
             16,
         );
         let mut hand = Self { app, now: 0 };
+        // Nor does a test touch what was copied by whoever runs it.
+        hand.app.clipboard = Clipboard::private();
         // Nothing is opened by a test. What would be is said in the status bar.
         hand.app.opener = |paths, with, tell| {
             let names: Vec<_> = paths.iter().map(|p| folder::name_of(p)).collect();
@@ -353,6 +355,29 @@ fn several_are_cut_pasted_and_asked_about_once() {
 }
 
 #[test]
+fn a_copy_is_pasted_again_and_a_cut_only_once() {
+    let scratch = Scratch::new("again");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::V, Modifiers::CTRL);
+    assert!(hand.status().contains("no files"), "{}", hand.status());
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::C, Modifiers::CTRL);
+    for _ in 0..2 {
+        hand.key(KeyCode::V, Modifiers::CTRL);
+        hand.work();
+    }
+    let all = ["one", "two", "note 2.txt", "note 3.txt", "note.txt"];
+    assert_eq!(hand.rows(), all);
+    hand.key(KeyCode::X, Modifiers::CTRL);
+    for _ in 0..2 {
+        hand.key(KeyCode::V, Modifiers::CTRL);
+        hand.work();
+    }
+    assert!(hand.status().contains("no files"), "{}", hand.status());
+    assert_eq!(hand.rows(), all);
+}
+
+#[test]
 fn the_trash_gives_back_and_deleting_asks_first() {
     let scratch = Scratch::new("throw");
     let mut hand = Hand::at(&scratch);
@@ -389,7 +414,7 @@ fn in_a_field_the_keys_are_the_field_s() {
     ] {
         hand.key(code, held);
         assert!(hand.app.dialog.is_none() && !hand.app.is_working());
-        assert!(hand.app.clip.is_none());
+        assert_eq!(hand.app.clipboard.taking()().unwrap(), None);
     }
     assert_eq!(hand.rows().len(), 3);
 }

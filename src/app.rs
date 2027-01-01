@@ -21,6 +21,7 @@ use denise_ui::widgets::{
 };
 use denise_ui::{NodeId, TabEvent, Tabs, Ui};
 
+use crate::clipboard::{Clip, Clipboard};
 use crate::crumbs::Crumbs;
 use crate::folder::{self, Key};
 use crate::icons;
@@ -29,7 +30,7 @@ use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
 use crate::programs::{self, Program};
 use crate::tab::Tab;
-use files::{Choice, Clip, Dialog};
+use files::{Choice, Dialog};
 
 /// What the widgets say. The first number is the pane: 0 or 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,7 +220,9 @@ pub struct App {
     dialog: Option<Dialog>,
     /// What the rows of the open menu do.
     menu: Vec<Option<Command>>,
-    clip: Option<Clip>,
+    clipboard: Clipboard,
+    /// What is being fetched from it, and the folder it is to go in.
+    pasting: Option<(PathBuf, Receiver<io::Result<Option<Clip>>>)>,
     /// What each job did, for taking back the last.
     undo: Vec<Vec<Step>>,
     size: Size,
@@ -312,7 +315,8 @@ impl App {
             asked: VecDeque::new(),
             dialog: None,
             menu: Vec::new(),
-            clip: None,
+            clipboard: Clipboard::new(),
+            pasting: None,
             undo: Vec::new(),
             size,
             scale,
@@ -338,10 +342,11 @@ impl App {
         &self.title
     }
 
-    /// Whether a folder is still being read, or programs looked for.
+    /// Whether a folder is still being read, programs looked for, or
+    /// the clipboard asked.
     pub fn is_loading(&self) -> bool {
         let mut tabs = self.panes.iter().flat_map(|p| &p.tabs);
-        self.offer.is_some() || tabs.any(Tab::is_loading)
+        self.offer.is_some() || self.pasting.is_some() || tabs.any(Tab::is_loading)
     }
 
     fn is_split(&self) -> bool {
@@ -753,6 +758,7 @@ impl App {
             self.show_status();
         }
         self.hear_offer();
+        self.hear_clipboard();
         let mut told = false;
         for (dir, free) in self.room.try_iter() {
             for place in self.places.iter_mut().filter(|p| p.dir == dir) {

@@ -12,6 +12,7 @@ use denise_ui::widgets::{
 };
 
 use super::{App, Command, Message};
+use crate::clipboard::Clip;
 use crate::folder::{self, Key, name_of};
 use crate::ops::{Answer, Job, News, Question, Report, Work};
 use crate::programs::Program;
@@ -43,12 +44,6 @@ pub struct Dialog {
     input: Option<NodeId>,
     for_all: Option<NodeId>,
     buttons: Vec<NodeId>,
-}
-
-/// What is to be pasted.
-pub struct Clip {
-    cut: bool,
-    paths: Vec<PathBuf>,
 }
 
 /// How often the way a job has come is drawn anew.
@@ -255,25 +250,9 @@ impl App {
                         if chosen.len() == 1 { "it" } else { "them" },
                     ),
                 ));
-                self.clip = Some(Clip { cut, paths: chosen });
+                self.clipboard.put(Clip { cut, paths: chosen });
             }
-            Command::Paste => match self.clip.take() {
-                Some(Clip { cut: true, paths }) => {
-                    self.start(Work::Move {
-                        from: paths,
-                        to: dir,
-                    });
-                }
-                Some(clip) => {
-                    self.start(Work::Copy {
-                        from: clip.paths.clone(),
-                        to: dir,
-                    });
-                    // A copy can be pasted again.
-                    self.clip = Some(clip);
-                }
-                None => {}
-            },
+            Command::Paste => self.ask_clipboard(dir),
             Command::CopyOver | Command::MoveOver => {
                 let Some(to) = other else {
                     return;
@@ -303,6 +282,53 @@ impl App {
             },
             _ => {}
         }
+    }
+
+    // --------------------------------------------------------------- the clipboard
+
+    /// Fetches what is to be pasted in `dir`, on a thread: it may be another
+    /// program's.
+    fn ask_clipboard(&mut self, dir: PathBuf) {
+        // A key held down is one paste, and what was cut is moved once.
+        if self.pasting.is_some() {
+            return;
+        }
+        let (tell, clip) = channel();
+        self.pasting = Some((dir, clip));
+        let take = self.clipboard.taking();
+        std::thread::spawn(move || {
+            if tell.send(take()).is_ok()
+                && let Some(wake) = crate::tab::WAKE.get()
+            {
+                wake();
+            }
+        });
+    }
+
+    pub(super) fn hear_clipboard(&mut self) {
+        let Some((to, clip)) = &self.pasting else {
+            return;
+        };
+        let (to, clip) = match clip.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => (to.clone(), Ok(None)),
+            Ok(clip) => (to.clone(), clip),
+        };
+        self.pasting = None;
+        self.notice = Some(match clip {
+            Ok(Some(Clip { cut, paths: from })) => {
+                if cut {
+                    self.clipboard.forget();
+                    self.start(Work::Move { from, to });
+                } else {
+                    self.start(Work::Copy { from, to });
+                }
+                return;
+            }
+            Ok(None) => (Role::BaseContent, "There are no files to paste".into()),
+            Err(e) => (Role::Error, format!("Nothing was pasted: {e}")),
+        });
+        self.show_status();
     }
 
     // ----------------------------------------------------------------- opening
@@ -412,7 +438,7 @@ impl App {
             None,
             Some(("Cut", "Cmd+X", some, Command::Cut)),
             Some(("Copy", "Cmd+C", some, Command::Copy)),
-            Some(("Paste", "Cmd+V", self.clip.is_some(), Command::Paste)),
+            Some(("Paste", "Cmd+V", true, Command::Paste)),
             None,
         ];
         if split {
@@ -446,7 +472,7 @@ impl App {
     /// The menu behind the button: what is about the window, not about a file.
     pub(super) fn open_main_menu(&mut self, index: usize) {
         let split = self.is_split();
-        let (paste, undo) = (self.clip.is_some(), !self.undo.is_empty());
+        let undo = !self.undo.is_empty();
         let view = self.panes[index].tab().view.clone();
         let anchor = self.panes[index].nodes.menu;
         let Some(bounds) = self.ui.bounds(anchor) else {
@@ -462,7 +488,7 @@ impl App {
             Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
             Some(("New tab", "Cmd+T", true, Command::NewTab)),
             None,
-            Some(("Paste", "Cmd+V", paste, Command::Paste)),
+            Some(("Paste", "Cmd+V", true, Command::Paste)),
             Some(("Undo", "Cmd+Z", undo, Command::Undo)),
             None,
             Some(("Grid", "Cmd+G", true, Command::Grid)),

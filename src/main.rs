@@ -4,6 +4,7 @@
 //! showing it, one of which is chosen when it is built (see `Cargo.toml`).
 
 mod app;
+mod clipboard;
 #[cfg(all(feature = "console", target_os = "linux"))]
 mod console;
 mod crumbs;
@@ -52,7 +53,7 @@ Shows FOLDER, or the home folder.
   Ctrl+Q                quit
 
   Shift, Ctrl           with a click or an arrow: choose several; Ctrl+A all
-  Ctrl+C, X, V          copy, cut, paste
+  Ctrl+C, X, V          copy, cut, paste, to and from other programs too
   Shift+F5, Shift+F6    copy or move to the other pane
   F2, Ctrl+Shift+N      rename, new folder
   Delete                to the trash; with Shift, for good, after asking

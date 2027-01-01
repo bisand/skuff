@@ -204,7 +204,7 @@ fn is_ours(dir: &Path, id: u32) -> bool {
 
 /// A path as a trash note has it: like one in a URL.
 #[cfg(unix)]
-fn encoded(path: &Path) -> String {
+pub fn encoded(path: &Path) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for &b in path.as_os_str().as_encoded_bytes() {
