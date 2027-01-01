@@ -15,6 +15,8 @@ pub struct Entry {
     pub name: OsString,
     /// Its name as shown: see [`printable`].
     pub label: String,
+    /// The line something was found in, for what was searched for by that.
+    pub line: Option<String>,
     /// A folder to go into, or a link to one.
     pub folder: bool,
     /// In bytes; `None` for a folder.
@@ -46,6 +48,7 @@ pub fn entry(path: &Path, name: OsString, hidden: bool) -> Entry {
     let dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
     Entry {
         label: name_of(Path::new(&name)),
+        line: None,
         folder: dir && !crate::opener::is_program(path),
         size: meta.as_ref().filter(|_| !dir).map(std::fs::Metadata::len),
         modified: meta.as_ref().and_then(|m| m.modified().ok()),
@@ -133,7 +136,7 @@ impl View {
             .enumerate()
             .filter(|(_, e)| self.hidden || !e.hidden)
             .map(|(i, e)| (i, e.label.to_lowercase()))
-            .filter(|(_, name)| name.contains(&wanted))
+            .filter(|(i, name)| entries[*i].line.is_some() || name.contains(&wanted))
             .collect();
         rows.sort_by(|(a, a_name), (b, b_name)| {
             let (a, b) = (&entries[*a], &entries[*b]);
@@ -197,6 +200,7 @@ mod tests {
             folder: size.is_none(),
             size,
             modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(age)),
+            line: None,
             hidden: name.starts_with('.'),
         }
     }

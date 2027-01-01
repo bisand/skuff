@@ -48,8 +48,9 @@ Shows FOLDER, or the home folder.
   Backspace, Alt+Up     the folder above
   Alt+Left, Alt+Right   back and forward
   any letter, Ctrl+F    filter by name; Escape clears it
-  Ctrl+Shift+F          search the folders below by name; Escape leaves, and
-                        Shift+Enter shows what was found in its folder
+  Ctrl+Shift+F          search the folders below by name, and pressed again by
+                        what is in the files; Escape leaves, and Shift+Enter
+                        shows what was found in its folder
   Ctrl+L                type a path
   Ctrl+T, W, Tab        new tab, close it, the next one
   F3, F6                two panes, the other pane

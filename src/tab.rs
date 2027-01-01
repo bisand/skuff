@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use crate::archive;
 use crate::folder::{self, Entry, View};
-use crate::search::{self, Found};
+use crate::search::{self, Found, Wanted};
 
 /// Wakes the screen when a folder has been read, where that has to be asked for.
 pub static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -37,8 +37,9 @@ struct Search {
     fresh: bool,
 }
 
-/// A folder, and what was searched for in it, if anything was.
-type Visit = (PathBuf, String);
+/// A folder, what was searched for in it, if anything was, and whether that was
+/// in its files.
+type Visit = (PathBuf, String, bool);
 
 pub struct Tab {
     pub dir: PathBuf,
@@ -53,6 +54,8 @@ pub struct Tab {
     /// Whether the filter is for what is in the folders below as well. Then
     /// `entries` are what has been found, each named by the way to it.
     pub deep: bool,
+    /// And then, whether for what is in files, and not for their names.
+    pub inside: bool,
     /// How many folders could not be searched, and whether there is more than
     /// is shown.
     pub unread: usize,
@@ -78,6 +81,7 @@ impl Tab {
             selected: None,
             marked: Vec::new(),
             deep: false,
+            inside: false,
             unread: 0,
             more: false,
             searching: None,
@@ -146,10 +150,10 @@ impl Tab {
     }
 
     /// Takes the filter to be for the folders below as well, until the tab goes
-    /// somewhere.
-    pub fn search_below(&mut self) {
-        if !self.deep {
-            self.deep = true;
+    /// somewhere: for names, or for what is `inside` files.
+    pub fn search_below(&mut self, inside: bool) {
+        if !self.deep || self.inside != inside {
+            (self.deep, self.inside) = (true, inside);
             if !self.view.filter.is_empty() {
                 self.search(Vec::new());
             }
@@ -175,8 +179,16 @@ impl Tab {
         (self.wanted, self.error) = (wanted, None);
         (self.selected, self.scroll) = (None, 0);
         self.marked.clear();
-        let (dir, view) = (self.dir.clone(), self.view.clone());
-        self.listen(move |tell| search::below(&dir, &view.filter, view.hidden, tell));
+        let (dir, wanted) = (self.dir.clone(), self.looked_for());
+        self.listen(move |tell| search::below(&dir, &wanted, tell));
+    }
+
+    fn looked_for(&self) -> Wanted {
+        Wanted {
+            text: self.view.filter.clone(),
+            inside: self.inside,
+            hidden: self.view.hidden,
+        }
     }
 
     /// Runs `work` on a thread of its own, until it is done or there is another.
@@ -214,10 +226,11 @@ impl Tab {
             // for what one thing done has changed would take too long.
             let (dir, entries) = (self.dir.clone(), self.entries.clone());
             let (unread, more) = (self.unread, self.more);
+            let looked_for = self.looked_for();
             self.wanted.clone_from(&names);
             self.listen(move |tell| {
                 tell(Found {
-                    entries: search::again(&dir, entries, names),
+                    entries: search::again(&dir, entries, names, &looked_for),
                     unread,
                     more,
                     done: true,
@@ -233,13 +246,13 @@ impl Tab {
     }
 
     pub fn back(&mut self) {
-        if let Some((dir, _)) = self.back.last() {
+        if let Some((dir, ..)) = self.back.last() {
             self.load(dir.clone(), Move::Back);
         }
     }
 
     pub fn forward(&mut self) {
-        if let Some((dir, _)) = self.forward.last() {
+        if let Some((dir, ..)) = self.forward.last() {
             self.load(dir.clone(), Move::Forward);
         }
     }
@@ -355,8 +368,9 @@ impl Tab {
             return;
         }
         let searched = std::mem::take(&mut self.view.filter);
-        let left = (left, if self.deep { searched } else { String::new() });
-        let mut search = String::new();
+        let searched = if self.deep { searched } else { String::new() };
+        let left = (left, searched, self.inside);
+        let mut search = (String::new(), false);
         match by {
             // Out of a search for nothing is no way gone.
             Move::To if left.0 == self.dir && left.1.is_empty() => {}
@@ -365,11 +379,14 @@ impl Tab {
                 self.forward.clear();
             }
             Move::Back => {
-                search = self.back.pop().map_or(search, |visit| visit.1);
+                search = self.back.pop().map_or(search, |visit| (visit.1, visit.2));
                 self.forward.push(left.clone());
             }
             Move::Forward => {
-                search = self.forward.pop().map_or(search, |visit| visit.1);
+                search = self
+                    .forward
+                    .pop()
+                    .map_or(search, |visit| (visit.1, visit.2));
                 self.back.push(left.clone());
             }
             Move::Again => {}
@@ -377,8 +394,8 @@ impl Tab {
         self.scroll = 0;
         self.selected = None;
         self.searching = None;
-        self.deep = !search.is_empty();
-        self.view.filter = search;
+        (self.view.filter, self.inside) = search;
+        self.deep = !self.view.filter.is_empty();
         self.entries = entries;
         self.arrange(keep);
         if self.deep {

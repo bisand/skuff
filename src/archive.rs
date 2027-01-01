@@ -88,13 +88,14 @@ pub fn read(archive: &Path, inside: &Path) -> io::Result<Vec<Entry>> {
     Ok(here.map(|(path, item)| item.entry(name(path))).collect())
 }
 
-/// All that is below the folder `inside` of an archive, by the way from there.
-pub fn below(archive: &Path, inside: &Path) -> io::Result<Vec<(PathBuf, Entry)>> {
+/// All that is below the folder `inside` of an archive, by the way from there,
+/// and where each is.
+pub fn below(archive: &Path, inside: &Path) -> io::Result<Vec<(usize, Entry)>> {
     let index = index(archive)?;
     let all = index.under(inside).filter_map(|(path, item)| {
-        let way = path.strip_prefix(inside).ok()?.to_path_buf();
-        let entry = item.entry(way.clone().into());
-        (!way.as_os_str().is_empty()).then_some((way, entry))
+        let way = path.strip_prefix(inside).ok()?;
+        let some = !way.as_os_str().is_empty();
+        some.then(|| (item.at, item.entry(way.into())))
     });
     Ok(all.collect())
 }
@@ -107,6 +108,7 @@ impl Item {
             size: (self.kind == Kind::File).then_some(self.size),
             modified: self.modified,
             hidden: label.starts_with('.'),
+            line: None,
             label,
             name,
         }

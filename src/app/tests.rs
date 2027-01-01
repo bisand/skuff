@@ -1216,3 +1216,42 @@ fn what_a_search_found_is_done_things_to_where_it_is() {
     assert!(!scratch.0.join("one/deep").exists() && scratch.0.join("one/x1").exists());
     assert_eq!(hand.rows(), ["one", "note.txt"]);
 }
+
+#[test]
+fn what_is_in_files_is_searched_for_with_the_same_key_again() {
+    let scratch = Scratch::new("search-files");
+    std::fs::write(scratch.0.join("one/deep/letter"), "dear\nnote this\n").unwrap();
+    let mut hand = Hand::at(&scratch);
+    let below = Modifiers::CTRL | Modifiers::SHIFT;
+    hand.key(KeyCode::F, below);
+    hand.type_in("note");
+    assert_eq!(hand.rows(), ["note.txt"]);
+    hand.key(KeyCode::F, below);
+    assert_eq!(hand.rows(), ["letter"]);
+    hand.key(KeyCode::Enter, NONE);
+    let cell = |hand: &Hand, column| {
+        let table = hand.app.panes[0].nodes.table;
+        let table: &Table<Message> = hand.app.ui.widget(table).unwrap();
+        table.cell(0, column).to_owned()
+    };
+    assert_eq!(cell(&hand, 1), "2: note this");
+    assert_eq!(Path::new(&cell(&hand, 2)), Path::new("one/deep"));
+    // From the list the key is for the field, and for the same kind.
+    hand.key(KeyCode::F, below);
+    assert_eq!(hand.rows(), ["letter"]);
+    // A new name changes nothing of what is in it.
+    hand.key(KeyCode::Enter, NONE);
+    hand.key(KeyCode::F2, NONE);
+    hand.type_in("x");
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    assert_eq!(hand.rows().len(), 1);
+    assert_eq!(cell(&hand, 1), "2: note this");
+    hand.key(KeyCode::Enter, Modifiers::SHIFT);
+    assert_eq!(hand.dir(), scratch.0.join("one/deep"));
+    hand.key(KeyCode::ArrowLeft, Modifiers::ALT);
+    assert_eq!(cell(&hand, 1), "2: note this");
+    hand.key(KeyCode::F, below);
+    hand.key(KeyCode::F, below);
+    assert_eq!(hand.rows(), ["note.txt"], "by name once more");
+}

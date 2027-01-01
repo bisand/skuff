@@ -583,7 +583,13 @@ impl App {
         let rows = [
             Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
             Some(("New tab", "Cmd+T", true, Command::NewTab)),
-            Some(("Search below…", "Cmd+Shift+F", true, Command::Search)),
+            Some((
+                "Search below…",
+                "Cmd+Shift+F",
+                true,
+                Command::Search(Some(false)),
+            )),
+            Some(("Search in files…", "", true, Command::Search(Some(true)))),
             None,
             Some(("Paste", "Cmd+V", true, Command::Paste)),
             Some(("Undo", "Cmd+Z", undo, Command::Undo)),

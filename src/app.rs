@@ -70,7 +70,9 @@ enum Command {
     PreviousTab,
     Path,
     Filter,
-    Search,
+    /// In the folders below, by what is in files or by name; or by the other of
+    /// the two than now.
+    Search(Option<bool>),
     InFolder,
     Hidden,
     Grid,
@@ -113,7 +115,7 @@ fn command(code: KeyCode, held: Modifiers, in_text: bool) -> Option<Command> {
         KeyCode::T if primary => Command::NewTab,
         KeyCode::W if primary => Command::CloseTab,
         KeyCode::L if primary => Command::Path,
-        KeyCode::F if primary && shift => Command::Search,
+        KeyCode::F if primary && shift => Command::Search(None),
         KeyCode::F if primary => Command::Filter,
         KeyCode::H if ctrl => Command::Hidden,
         KeyCode::G if primary => Command::Grid,
@@ -193,6 +195,8 @@ struct Pane {
     tabs: Vec<Tab>,
     current: usize,
     nodes: Nodes,
+    /// What the widgets were last made for: a search, and one in files.
+    made_for: (bool, bool),
 }
 
 impl Pane {
@@ -290,11 +294,13 @@ impl App {
                 tabs: vec![Tab::new(start.to_path_buf())],
                 current: 0,
                 nodes: pane::<0>(&mut add),
+                made_for: (false, false),
             },
             Pane {
                 tabs: Vec::new(),
                 current: 0,
                 nodes: pane::<1>(&mut add),
+                made_for: (false, false),
             },
         ];
         let status = add(Added::Label(
@@ -497,12 +503,14 @@ impl App {
             }
             // A narrow pane is for names: the date goes first, then the size.
             let mut columns = vec![Column::flex("Name")];
-            let pane = &self.panes[index];
-            let deep = pane.tabs.get(pane.current).is_some_and(|tab| tab.deep);
-            let more = if deep { em * 12 } else { 0 };
-            if deep {
-                columns.push(Column::flex(WHERE).muted());
+            let (deep, inside) = self.panes[index].made_for;
+            if inside {
+                columns.push(Column::flex("Line"));
             }
+            if deep && (!inside || pane_width >= em * 34) {
+                columns.push(Column::flex("Folder").muted());
+            }
+            let more = em * (i32::from(deep) * 12 + i32::from(inside) * 24);
             if pane_width >= em * 22 + more {
                 columns.push(Column::new("Size", em * 5).align_end().muted());
             }
@@ -532,12 +540,12 @@ impl App {
         let current = pane.current;
         let tab = &pane.tabs[current];
         // What was found is in many folders, and there is a column for which.
-        let table = self.ui.widget::<Table<Message>>(nodes.table);
-        let columns = table.map_or(&[][..], Table::columns);
-        if columns.iter().any(|column| column.title() == WHERE) != tab.deep {
+        let (deep, inside) = (tab.deep, tab.deep && tab.inside);
+        if pane.made_for != (deep, inside) {
             if let Some(input) = self.ui.widget_mut::<TextInput<Message>>(nodes.filter) {
-                *input = filter_of(index, tab.deep);
+                *input = filter_of(index, deep, inside);
             }
+            self.panes[index].made_for = (deep, inside);
             self.lay_out();
             return;
         }
@@ -567,12 +575,17 @@ impl App {
         } else if !tab.view.filter.is_empty() {
             let said = if !tab.deep {
                 "No such name here (Ctrl+Shift+F looks below)"
-            } else if tab.view.hidden {
-                "No such name here or below"
+            } else if inside {
+                "No file here or below has that in it"
             } else {
-                "No such name here or below (Ctrl+H for hidden ones)"
+                "No such name here or below"
             };
-            said.into()
+            let hint = if tab.deep && !tab.view.hidden {
+                " (Ctrl+H for hidden ones)"
+            } else {
+                ""
+            };
+            format!("{said}{hint}")
         } else if hidden > 0 {
             format!("Nothing but {hidden} hidden here (Ctrl+H shows them)")
         } else {
@@ -598,11 +611,11 @@ impl App {
         }
         if let Some(table) = self.ui.widget_mut::<Table<Message>>(nodes.table) {
             let shown = || tab.shown.iter().map(|&i| &tab.entries[i]);
-            table.set_rows(shown().map(|entry| cells(entry, tab.deep)));
+            table.set_rows(shown().map(|entry| cells(entry, deep, inside)));
             table.set_icons(shown().map(icons::of));
             table.set_tiles(tab.view.grid.then(|| Size::new(em * 7, em * 7)));
-            let mut keys = keys(tab.deep).iter();
-            let column = keys.position(|&key| key == Some(tab.view.key));
+            let mut keys = keys(deep, inside).into_iter();
+            let column = keys.position(|key| key == Some(tab.view.key));
             let order = if tab.view.descending {
                 SortOrder::Descending
             } else {
@@ -700,8 +713,7 @@ impl App {
                 _ => format!("{count} found"),
             };
             if tab.unread > 0 {
-                let folders = if tab.unread == 1 { "folder" } else { "folders" };
-                said += &format!(", {} {folders} could not be read", tab.unread);
+                said += &format!(", {} could not be read", tab.unread);
             }
         }
         let hidden = tab.entries.iter().filter(|e| e.hidden).count();
@@ -973,7 +985,8 @@ impl App {
             Message::Open(index, row) => self.open(index, row),
             Message::Header(index, column) => {
                 self.active = index;
-                let keys = keys(self.panes[index].tab().deep);
+                let (deep, inside) = self.panes[index].made_for;
+                let keys = keys(deep, inside);
                 if let Some(&Some(key)) = keys.get(column) {
                     self.run(Command::Sort(key));
                 }
@@ -1122,8 +1135,12 @@ impl App {
                     TabEvent::Selected((current + count - 1) % count),
                 );
             }
-            Command::Search => {
-                pane.tab().search_below();
+            Command::Search(inside) => {
+                // Pressed in the field again, it is for the other kind.
+                let again = self.ui.focused() == Some(nodes.filter);
+                let tab = pane.tab();
+                let now = tab.deep && tab.inside;
+                tab.search_below(inside.unwrap_or(now != (tab.deep && again)));
                 self.show(self.active);
                 self.run(Command::Filter);
             }
@@ -1251,18 +1268,20 @@ fn steps(dir: &Path, home: Option<&Path>) -> Vec<(String, PathBuf)> {
     steps
 }
 
-/// The heading over the folders that what was found is in.
-const WHERE: &str = "Folder";
-
-/// What each column sorts by.
-fn keys(deep: bool) -> &'static [Option<Key>] {
-    const DEEP: [Option<Key>; 4] = [Some(Key::Name), None, Some(Key::Size), Some(Key::Modified)];
-    const FLAT: [Option<Key>; 3] = [Some(Key::Name), Some(Key::Size), Some(Key::Modified)];
-    if deep { &DEEP } else { &FLAT }
+/// What each column sorts by. A narrow pane has only the first of them.
+fn keys(deep: bool, inside: bool) -> Vec<Option<Key>> {
+    let mut keys = vec![Some(Key::Name)];
+    keys.extend(inside.then_some(None));
+    keys.extend(deep.then_some(None));
+    keys.extend([Some(Key::Size), Some(Key::Modified)]);
+    keys
 }
 
-fn cells(entry: &folder::Entry, deep: bool) -> Vec<String> {
+fn cells(entry: &folder::Entry, deep: bool, inside: bool) -> Vec<String> {
     let mut cells = vec![entry.label.clone()];
+    if inside {
+        cells.push(entry.line.clone().unwrap_or_default());
+    }
     if deep {
         let way = Path::new(&entry.name).parent().unwrap_or(Path::new(""));
         cells.push(folder::printable(&way.to_string_lossy()));
@@ -1272,10 +1291,15 @@ fn cells(entry: &folder::Entry, deep: bool) -> Vec<String> {
     cells
 }
 
-/// The field for a name, or for one to search for.
-fn filter_of(pane: usize, deep: bool) -> TextInput<Message> {
+/// The field for a name, or for what to search for.
+fn filter_of(pane: usize, deep: bool, inside: bool) -> TextInput<Message> {
+    let what = match (deep, inside) {
+        (_, true) => "Search in files",
+        (true, _) => "Search below",
+        _ => "Filter",
+    };
     TextInput::new()
-        .with_placeholder(if deep { "Search below" } else { "Filter" })
+        .with_placeholder(what)
         .with_submit(Message::FilterEntered(pane))
 }
 
@@ -1309,7 +1333,7 @@ fn pane<const P: usize>(add: &mut impl FnMut(Added) -> NodeId) -> Nodes {
         path: add(Added::Input(
             TextInput::new().with_submit(Message::PathEntered(P)),
         )),
-        filter: add(Added::Input(filter_of(P, false))),
+        filter: add(Added::Input(filter_of(P, false, false))),
         grid: add(button(&icons::GRID, Message::Grid(P))),
         menu: add(button(&icons::MENU, Message::Main(P))),
         table: add(Added::Table(table_of(P, Vec::new()))),

@@ -292,6 +292,7 @@ mod tests {
                 folder,
                 size: None,
                 modified: None,
+                line: None,
                 hidden: false,
             })
             .0
