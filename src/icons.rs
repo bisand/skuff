@@ -231,6 +231,21 @@ pub static MENU: Icon = Icon::new(&[
     Shape::fore(&[(12, 70), (88, 70), (88, 81), (12, 81)]),
 ]);
 
+pub static CLOSE: Icon = Icon::new(&[Shape::fore(&[
+    (26, 16),
+    (50, 40),
+    (74, 16),
+    (84, 26),
+    (60, 50),
+    (84, 74),
+    (74, 84),
+    (50, 60),
+    (26, 84),
+    (16, 74),
+    (40, 50),
+    (16, 26),
+])]);
+
 /// What an entry is drawn as, and in which of the theme's colours. By the
 /// ending of its name: looking inside every file is slow on a slow disk.
 pub fn of(entry: &Entry) -> (&'static Icon, Role) {

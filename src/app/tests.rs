@@ -903,3 +903,92 @@ fn a_list_scrolls_while_something_is_held_at_its_edge() {
     hand.give(&[]);
     assert_eq!((scroll(&hand), hand.app.drag_wake_ms()), (2, None));
 }
+
+#[test]
+fn space_shows_what_is_in_a_file_and_the_arrows_what_is_in_the_next() {
+    let scratch = Scratch::new("space");
+    let mut hand = Hand::at(&scratch);
+    let seen = |name: &str, inside: &str| Some((name.to_owned(), inside.to_owned()));
+    let none = Modifiers::NONE;
+    hand.key(KeyCode::Space, none);
+    assert_eq!(hand.app.seen(), seen("one", "deep/"));
+    hand.key(KeyCode::ArrowDown, none);
+    assert_eq!(
+        hand.app.seen(),
+        seen("two", "There is nothing to see in it")
+    );
+    hand.key(KeyCode::End, none);
+    assert_eq!(hand.app.seen(), seen("note.txt", "hello"));
+    // More than there is room for is paged through.
+    let long: String = (0..200).map(|n| format!("{n}\n")).collect();
+    std::fs::write(scratch.0.join("zoo.txt"), long).unwrap();
+    hand.key(KeyCode::F5, none);
+    hand.key(KeyCode::ArrowDown, none);
+    hand.key(KeyCode::PageDown, none);
+    let paged = hand.app.seen_from();
+    assert!((10..100).contains(&paged), "{paged}");
+    hand.key(KeyCode::PageUp, none);
+    assert_eq!(hand.app.seen_from(), 0);
+    hand.key(KeyCode::ArrowUp, none);
+    // Written anew, it is read anew.
+    std::fs::write(scratch.0.join("note.txt"), "hello again").unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(9);
+    let note = std::fs::File::options()
+        .append(true)
+        .open(scratch.0.join("note.txt"));
+    note.unwrap().set_modified(later).unwrap();
+    hand.key(KeyCode::F5, none);
+    hand.give(&[]);
+    assert_eq!(hand.app.seen(), seen("note.txt", "hello again"));
+    // It closes, and the list is where it was gone to.
+    hand.key(KeyCode::Space, none);
+    assert_eq!(hand.app.seen(), None);
+    hand.key(KeyCode::Space, none);
+    assert_eq!(hand.app.seen(), seen("note.txt", "hello again"));
+    hand.key(KeyCode::Escape, none);
+    assert_eq!(hand.app.seen(), None);
+    // Typed in a field it is a space.
+    hand.give(&[InputEvent::Text { ch: 'n' }]);
+    hand.key(KeyCode::Space, none);
+    assert_eq!(hand.app.seen(), None);
+}
+
+#[test]
+fn what_is_done_while_looking_is_done_to_what_is_looked_at() {
+    let scratch = Scratch::new("look-on");
+    let mut hand = Hand::at(&scratch);
+    let none = Modifiers::NONE;
+    hand.key(KeyCode::Space, none);
+    // A press on it goes no further, and the keyboard stays with the list.
+    hand.click(Point::new(500, 300));
+    hand.key(KeyCode::End, none);
+    hand.click(Point::new(500, 300));
+    assert_eq!(hand.app.seen().unwrap().0, "note.txt");
+    // Into a folder, which closes it; and a letter, which filters.
+    hand.key(KeyCode::Home, none);
+    hand.key(KeyCode::Enter, none);
+    assert_eq!(hand.dir(), scratch.0.join("one"));
+    assert_eq!(hand.app.seen(), None);
+    hand.key(KeyCode::Backspace, none);
+    hand.key(KeyCode::Space, none);
+    hand.give(&[InputEvent::Text { ch: 't' }, InputEvent::Text { ch: 'w' }]);
+    assert_eq!(
+        (hand.app.seen(), hand.rows()),
+        (None, vec!["two".to_owned()])
+    );
+    // A press beside it closes it, and is a press there.
+    hand.key(KeyCode::Escape, none);
+    hand.key(KeyCode::Space, none);
+    assert!(hand.app.seen().is_some());
+    let table = hand.app.panes[0].nodes.table;
+    let bounds = hand.app.ui.bounds(table).unwrap();
+    hand.click(Point::new(bounds.right() - 5, bounds.y + 32 * 3 + 16));
+    assert_eq!(hand.app.seen(), None);
+    let tab = hand.app.panes[0].tab();
+    assert_eq!(tab.selected_entry().unwrap().label, "note.txt");
+    // An empty folder has nothing to look at.
+    hand.app.panes[0].tab().go(scratch.0.join("two"));
+    hand.settle();
+    hand.key(KeyCode::Space, none);
+    assert_eq!(hand.app.seen(), None);
+}

@@ -23,6 +23,8 @@ arboard = { version = "3.7", default-features = false, optional = true }
 # Only for the machine's time zone, which std does not know.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 denise = { version = "0.33.1", features = ["std"] }
+# Pictures in a preview: PNG, JPEG, GIF and BMP.
+denise-image = { version = "0.33.1" }
 denise-text = { version = "0.33.1", features = ["truetype"] }
 denise-ui = { version = "0.33.1", features = ["truetype"] }
 denise-winit = { version = "0.33.1", optional = true }
@@ -53,6 +55,7 @@ denise = { git = "https://github.com/bisand/denise", branch = "file-browser-need
 denise-drm = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
 denise-evdev = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
 denise-fbdev = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
+denise-image = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
 denise-text = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
 denise-ui = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
 denise-winit = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }

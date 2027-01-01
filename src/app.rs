@@ -5,6 +5,7 @@
 
 mod drag;
 mod files;
+mod look;
 
 use std::collections::VecDeque;
 use std::io;
@@ -33,6 +34,7 @@ use crate::programs::{self, Program};
 use crate::tab::Tab;
 use drag::Hold;
 use files::{Choice, Dialog};
+use look::Look;
 
 /// What the widgets say. The first number is the pane: 0 or 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,7 @@ pub enum Message {
     Menu(MenuEvent),
     Choice(Choice),
     StopJobs,
+    Look,
 }
 
 /// What a key does before any widget sees it.
@@ -78,6 +81,7 @@ enum Command {
     Quit,
     Open,
     OpenWith,
+    Look,
     Copy,
     Cut,
     Paste,
@@ -114,6 +118,7 @@ fn command(code: KeyCode, held: Modifiers, in_text: bool) -> Option<Command> {
         KeyCode::Digit2 if primary => Command::Sort(Key::Size),
         KeyCode::Digit3 if primary => Command::Sort(Key::Modified),
         KeyCode::Enter | KeyCode::NumpadEnter if primary && !in_text => Command::OpenWith,
+        KeyCode::Space if held == Modifiers::NONE && !in_text => Command::Look,
         // In a field these are about its text, or will be.
         KeyCode::C if primary && !in_text => Command::Copy,
         KeyCode::X if primary && !in_text => Command::Cut,
@@ -220,6 +225,7 @@ pub struct App {
     /// Questions they have, until there is room for one.
     asked: VecDeque<Question>,
     dialog: Option<Dialog>,
+    look: Option<Look>,
     /// What the pointer has hold of, and the card and the words beside it.
     hold: Option<Hold>,
     held: (NodeId, NodeId),
@@ -322,6 +328,7 @@ impl App {
             looked_ms: 0,
             asked: VecDeque::new(),
             dialog: None,
+            look: None,
             hold: None,
             held,
             look_again_ms: None,
@@ -353,16 +360,19 @@ impl App {
         &self.title
     }
 
-    /// Whether a folder is still being read, programs looked for, or
+    /// Whether a folder or a file is still being read, programs looked for, or
     /// the clipboard asked.
     pub fn is_loading(&self) -> bool {
         let mut tabs = self.panes.iter().flat_map(|p| &p.tabs);
-        self.offer.is_some() || self.pasting.is_some() || tabs.any(Tab::is_loading)
+        self.is_looking()
+            || self.offer.is_some()
+            || self.pasting.is_some()
+            || tabs.any(Tab::is_loading)
     }
 
     /// When to be updated again, if nothing happens.
     pub fn next_wake_ms(&self) -> Option<u64> {
-        let own = [self.drag_wake_ms(), self.look_again_ms];
+        let own = [self.drag_wake_ms(), self.look_again_ms, self.look_wake_ms()];
         let all = own.into_iter().chain([self.ui.next_wake_ms()]);
         all.flatten().min()
     }
@@ -493,6 +503,7 @@ impl App {
             }
         }
         self.lay_out_status();
+        self.lay_out_look();
         self.lay_out_dialog();
     }
 
@@ -706,7 +717,7 @@ impl App {
                     self.pass(event, now_ms);
                     continue;
                 }
-                if self.drag_takes(event, now_ms) {
+                if self.look_takes(event, now_ms) || self.drag_takes(event, now_ms) {
                     continue;
                 }
             }
@@ -722,6 +733,12 @@ impl App {
                     self.keep_scroll();
                     self.lay_out();
                 }
+                // Held down, it would open and close a preview over and over.
+                InputEvent::Key {
+                    code: KeyCode::Space,
+                    repeat: true,
+                    ..
+                } if !self.in_text() => {}
                 InputEvent::Key {
                     code,
                     state: ElementState::Down,
@@ -729,6 +746,10 @@ impl App {
                     ..
                 } => {
                     let doing = command(code, modifiers, self.in_text());
+                    // A button that has the keyboard is pressed with it.
+                    let list = Some(self.panes[self.active].nodes.table);
+                    let on_list = self.ui.focused() == list;
+                    let doing = doing.filter(|&c| c != Command::Look || on_list);
                     taken = doing.is_some();
                     match doing {
                         Some(doing) => self.run(doing),
@@ -784,6 +805,7 @@ impl App {
             self.notice = Some((Role::Error, problem));
             self.show_status();
         }
+        self.follow(now_ms);
         self.hear_offer();
         self.hear_clipboard();
         let mut told = false;
@@ -950,6 +972,7 @@ impl App {
             Message::Menu(event) => self.on_menu(event),
             Message::Choice(choice) => self.choose(choice),
             Message::StopJobs => self.jobs.iter().for_each(Job::stop),
+            Message::Look => self.run(Command::Look),
         }
         self.show_status();
     }
@@ -957,6 +980,7 @@ impl App {
     /// Goes into the folder on this row, or opens the file on it, and any other
     /// files marked with it.
     fn open(&mut self, index: usize, row: usize) {
+        self.close_look();
         let tab = self.panes[index].tab();
         let Some(entry) = tab.entry(row) else {
             return;
@@ -1109,6 +1133,7 @@ impl App {
                     self.open(self.active, row);
                 }
             }
+            Command::Look => self.look(),
             command => self.run_on_files(command),
         }
         self.show_status();

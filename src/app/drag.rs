@@ -447,7 +447,7 @@ impl App {
         settled: Option<bool>,
         now_ms: u64,
     ) -> Option<bool> {
-        if self.dialog.is_some() || self.ui.popup_open() {
+        if self.dialog.is_some() || self.look.is_some() || self.ui.popup_open() {
             return None;
         }
         if !self.is_dragging() {

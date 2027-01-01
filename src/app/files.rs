@@ -436,6 +436,7 @@ impl App {
         let mut rows = vec![
             Some(("Open", "Enter", some, Command::Open)),
             Some(("Open with…", "Cmd+Enter", some, Command::OpenWith)),
+            Some(("Preview", "Space", some, Command::Look)),
             None,
             Some(("Cut", "Cmd+X", some, Command::Cut)),
             Some(("Copy", "Cmd+C", some, Command::Copy)),

@@ -13,6 +13,7 @@ mod icons;
 mod opener;
 mod ops;
 mod places;
+mod preview;
 mod programs;
 mod tab;
 mod trash;
@@ -40,6 +41,8 @@ Shows FOLDER, or the home folder.
 
   Enter, double-click   open a folder, or a file in its own program
   Ctrl+Enter            open with another program
+  Space                 look at it, and then at the next with the arrows;
+                        Space or Escape closes, PageDown reads on in a text
   Backspace, Alt+Up     the folder above
   Alt+Left, Alt+Right   back and forward
   any letter, Ctrl+F    filter by name; Escape clears it

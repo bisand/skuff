@@ -4,11 +4,13 @@ A file browser drawn with [DeniseUI](https://deniseui.eu): in a window on Linux,
 macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 *Skuff* is Norwegian for a drawer.
 
-**It is young.** It copies, moves, renames, throws away and opens files, but has no previews and no search yet.
+**It is young.** It copies, moves, renames, throws away and opens files, but has no search yet.
 
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
 - Type to filter; sort by name, size or date
+- <kbd>Space</kbd> shows what is in a picture, a text or a folder without opening
+  it, and the arrows go on to the next
 - Opens files in the program your desktop has for them, or in another you choose
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
@@ -42,6 +44,8 @@ adding one.
 ## What it does not do
 
 - On a bare screen, with no desktop, there is nothing to open files with
+- Previews are of PNG, JPEG, GIF and BMP pictures of up to 32 megapixels, and of
+  text that is not UTF-16. An animation is shown as its first picture
 - *Open with…* does not change which program is the usual one
 - What is cut is moved to or from other programs on Wayland only. Elsewhere
   they copy it, and nothing is lost
@@ -58,7 +62,7 @@ adding one.
 
 ## What comes next
 
-1. Previews on <kbd>Space</kbd>, archives as folders, renaming many at once
+1. Archives as folders, renaming many at once, search
 2. Dragging to and from other programs on X11, macOS and Windows
 
 ## Where things are
@@ -69,6 +73,7 @@ adding one.
 | `src/tab.rs` | One tab: its history and its background reading |
 | `src/ops.rs` | Copying, moving, deleting and undoing, each on a thread of its own |
 | `src/clipboard.rs` | What is to be pasted, shared with other programs |
+| `src/preview.rs` | What there is to see in a file |
 | `src/opener.rs` | Opening files in other programs |
 | `src/programs.rs` | Which programs there are to open a file with |
 | `src/trash.rs` | The trash |
@@ -78,6 +83,7 @@ adding one.
 | `src/app.rs` | The browser; it does not know what it is drawn on |
 | `src/app/drag.rs` | Dragging |
 | `src/app/files.rs` | Its dialogs, its menu and what they start |
+| `src/app/look.rs` | The preview over the list |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |
 
 `Cargo.toml` takes DeniseUI from a branch until a release has what Skuff needs.
