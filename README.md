@@ -111,6 +111,7 @@ adding one.
 | `src/app/look.rs` | The preview over the list |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |
 
-`Cargo.toml` takes DeniseUI from a branch until a release has what Skuff needs.
+`alpymist-theme` comes from Alpymist's own repository, and has to be on the same
+DeniseUI as Skuff is.
 
 MIT or Apache-2.0.

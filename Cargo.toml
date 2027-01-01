@@ -28,12 +28,12 @@ tar = { version = "0.4", default-features = false }
 zip = { version = "9", default-features = false, features = ["chrono", "deflate-flate2"] }
 # Only for the machine's time zone, which std does not know.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-denise = { version = "0.33.1", features = ["std"] }
+denise = { version = "0.34.0", features = ["std"] }
 # Pictures in a preview: PNG, JPEG, GIF and BMP.
-denise-image = { version = "0.33.1" }
-denise-text = { version = "0.33.1", features = ["truetype"] }
-denise-ui = { version = "0.33.1", features = ["truetype"] }
-denise-winit = { version = "0.33.1", optional = true }
+denise-image = { version = "0.34.0" }
+denise-text = { version = "0.34.0", features = ["truetype"] }
+denise-ui = { version = "0.34.0", features = ["truetype"] }
+denise-winit = { version = "0.34.0", optional = true }
 # Not used here: alpymist-theme needs `display` and does not ask for it itself.
 toml = { version = "1", default-features = false, features = ["display"] }
 
@@ -49,22 +49,10 @@ percent-encoding = { version = "2.3", optional = true }
 wl-clipboard-rs = { version = "0.9.5", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-denise-drm = { version = "0.33.1", optional = true }
-denise-evdev = { version = "0.33.1", optional = true }
-denise-fbdev = { version = "0.33.1", optional = true }
+denise-drm = { version = "0.34.0", optional = true }
+denise-evdev = { version = "0.34.0", optional = true }
+denise-fbdev = { version = "0.34.0", optional = true }
 signal-hook = { version = "0.4", default-features = false, optional = true }
-
-# What Table has learnt here (sorting, marking, icons, tiles), and InputBackend::wait, until
-# a DeniseUI release has them; then this section goes and the versions above move.
-[patch.crates-io]
-denise = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-drm = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-evdev = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-fbdev = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-image = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-text = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-ui = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
-denise-winit = { git = "https://github.com/bisand/denise", branch = "file-browser-needs" }
 
 [lints.rust]
 unsafe_code = "forbid"

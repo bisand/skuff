@@ -47,7 +47,7 @@ dependencies = [
 [[package]]
 name = "alpymist-core"
 version = "0.8.0"
-source = "git+https://github.com/bisand/alpymist#6d0d254f1d3c460ad58fd5cf56643df3a1224d01"
+source = "git+https://github.com/bisand/alpymist#534e274bdcaed087206b64cd8e6bc7bff6714d86"
 dependencies = [
  "serde",
 ]
@@ -55,7 +55,7 @@ dependencies = [
 [[package]]
 name = "alpymist-theme"
 version = "0.8.0"
-source = "git+https://github.com/bisand/alpymist#6d0d254f1d3c460ad58fd5cf56643df3a1224d01"
+source = "git+https://github.com/bisand/alpymist#534e274bdcaed087206b64cd8e6bc7bff6714d86"
 dependencies = [
  "denise",
  "serde",
@@ -386,13 +386,15 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "denise"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d29c086dc5d09ca642475f91b7309c38b1cc8b23c26cccda9f7c9fb8dead057c"
 
 [[package]]
 name = "denise-drm"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a48e2f036e190ea190b91a2c628e9e453928b8b0ad8f8c3b3d99e60decaccf8"
 dependencies = [
  "denise",
  "drm 0.15.0",
@@ -402,8 +404,9 @@ dependencies = [
 
 [[package]]
 name = "denise-evdev"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19ba1058e031b071d0a09221b04e239a0b5cb170b9c79ac6756aaf98808d4028"
 dependencies = [
  "denise",
  "denise-layout",
@@ -412,8 +415,9 @@ dependencies = [
 
 [[package]]
 name = "denise-fbdev"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f5935b62191a69a37afa7457d67277d5f6c0b370604863d031c0abb268fbd60"
 dependencies = [
  "bytemuck",
  "denise",
@@ -422,8 +426,9 @@ dependencies = [
 
 [[package]]
 name = "denise-image"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b94d575681a61359da312d4e9bcb71998bfe7a4adfead6cf3bf16a48212e810"
 dependencies = [
  "denise",
  "denise-render",
@@ -434,16 +439,18 @@ dependencies = [
 
 [[package]]
 name = "denise-layout"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "11c6c7a3db1b489581372258b0819411e03e695c93beeb1196f59336ab182d06"
 dependencies = [
  "denise",
 ]
 
 [[package]]
 name = "denise-macos"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e842cd4c2bb341ff6f289d62271acc5a57eb4a552c2c610ab784c175bbc1e899"
 dependencies = [
  "denise",
  "objc2 0.6.5",
@@ -457,16 +464,18 @@ dependencies = [
 
 [[package]]
 name = "denise-render"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f25b89aa295e0f6f2bf2e0879177ee1eb1b462a55ea97fc7c002aa1978aff7c7"
 dependencies = [
  "denise",
 ]
 
 [[package]]
 name = "denise-text"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62ea201e9d24d75069a7ab89902974bf057799ba6a7bae1e418c65876d39f37e"
 dependencies = [
  "denise",
  "denise-render",
@@ -475,8 +484,9 @@ dependencies = [
 
 [[package]]
 name = "denise-ui"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1676f3f2608e1d7e401b392860da116e785fb5f626220789337b5fe09511bd92"
 dependencies = [
  "denise",
  "denise-render",
@@ -485,8 +495,9 @@ dependencies = [
 
 [[package]]
 name = "denise-winit"
-version = "0.33.1"
-source = "git+https://github.com/bisand/denise?branch=file-browser-needs#ac4d6092d5235eb706678fa47746fcfb28858547"
+version = "0.34.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7813c45586abcb29b2ede4b6ef1e5c3900b4c1e02159764f008e5bfc1c2f8401"
 dependencies = [
  "denise",
  "denise-macos",
@@ -1118,7 +1129,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
- "syn 3.0.14",
+ "syn 2.0.119",
 ]
 
 [[package]]
