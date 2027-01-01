@@ -3,7 +3,8 @@
 //! On Linux as freedesktop.org has it, so that every other file browser there
 //! shows them and can restore them: the account's own trash for what is on the
 //! same disk, and one at the top of any other disk. On macOS the account's
-//! `.Trash`, for what is on the same disk.
+//! `.Trash`, for what is on the same disk. On Windows the recycle bin every
+//! drive has of its own, as Explorer keeps it, which shows and restores them.
 //!
 //! Always a rename, never a copy: it is as quick for a terabyte as for a note,
 //! and there is no half of one.
@@ -43,11 +44,25 @@ pub fn put(path: &Path) -> io::Result<Trashed> {
     put_in(path, &own)
 }
 
-#[cfg(not(unix))]
-pub fn put(_: &Path) -> io::Result<Trashed> {
-    // shortcut: no recycle bin on Windows, whose API is COM and needs unsafe or
-    // a crate; for when somebody uses Skuff there.
-    Err(io::Error::other("Skuff cannot use the recycle bin yet"))
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::put;
+
+/// The path with no link in it but what it names, which must not be the trash
+/// at `own`: a trash cannot go in itself, nor can what is in it already.
+fn outside(path: &Path, own: &Path) -> io::Result<PathBuf> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("it has no name"))?;
+    let parent = path.parent().unwrap_or(Path::new("/"));
+    let real = parent.canonicalize()?.join(name);
+    if let Ok(own) = own.canonicalize()
+        && (real.starts_with(&own) || own.starts_with(&real))
+    {
+        return Err(io::Error::other("it is the trash, or in it"));
+    }
+    Ok(real)
 }
 
 /// Moves `path` to the trash at `own`, or to its own disk's if that is another.
@@ -55,17 +70,8 @@ pub fn put(_: &Path) -> io::Result<Trashed> {
 fn put_in(path: &Path, own: &Path) -> io::Result<Trashed> {
     use std::os::unix::fs::MetadataExt as _;
 
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other("it has no name"))?;
-    let parent = path.parent().unwrap_or(Path::new("/"));
-    // A trash cannot go in itself, nor can what is in it already.
-    let real = parent.canonicalize()?.join(name);
-    if let Ok(own) = own.canonicalize()
-        && (real.starts_with(&own) || own.starts_with(&real))
-    {
-        return Err(io::Error::other("it is the trash, or in it"));
-    }
+    let real = outside(path, own)?;
+    let name = real.file_name().unwrap_or_default();
     private_dir(own)?;
     let disk = std::fs::symlink_metadata(path)?.dev();
     let (trash, noted) = if std::fs::metadata(own)?.dev() == disk {

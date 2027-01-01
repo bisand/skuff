@@ -71,7 +71,6 @@ const SKIPPED: [&str; 4] = [
     "file.txt=from b",
 ];
 
-#[cfg_attr(windows, ignore = "needs the trash")]
 #[test]
 fn every_answer_loses_nothing_and_undo_puts_it_all_back() {
     for take in [false, true] {
@@ -408,9 +407,7 @@ fn what_is_copied_out_of_an_archive_is_all_there_and_led_nowhere() {
     fs::remove_file(to.join("docs/a.txt")).unwrap();
     fs::write(to.join("docs/mine"), "mine").unwrap();
     let report = run(copy(vec![archive.join("docs")]), Answer::Replace);
-    // Nor is there a trash there for what is replaced, and both are kept.
-    let refused = if links { 0 } else { 2 };
-    assert_eq!(report.problems, refused, "{:?}", report.problem);
+    assert_eq!(report.problems, usize::from(!links), "{:?}", report.problem);
     assert_eq!(text(to.join("docs/a.txt")), "from the archive");
     assert_eq!(text(to.join("docs/mine")), "mine");
     let made = |step: &Step| matches!(step, Step::Made(path) if path.ends_with("docs/a.txt"));

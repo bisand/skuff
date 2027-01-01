@@ -279,7 +279,6 @@ impl Hand {
 
 const NONE: Modifiers = Modifiers::NONE;
 
-#[cfg_attr(windows, ignore = "needs the trash")]
 #[test]
 fn a_new_folder_and_a_rename_are_typed_chosen_and_undone() {
     let scratch = Scratch::new("naming");
@@ -378,7 +377,6 @@ fn a_copy_is_pasted_again_and_a_cut_only_once() {
     assert_eq!(hand.rows(), all);
 }
 
-#[cfg_attr(windows, ignore = "needs the trash")]
 #[test]
 fn the_trash_gives_back_and_deleting_asks_first() {
     let scratch = Scratch::new("throw");

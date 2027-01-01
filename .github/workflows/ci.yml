@@ -41,6 +41,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets
       - run: cargo test --locked
+      # Whether what is put in the recycle bin is found there by Windows itself.
+      - if: runner.os == 'Windows'
+        run: cargo test --locked -- --ignored
       # The program itself: a test is linked in another way.
       - run: cargo build --locked
 

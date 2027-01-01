@@ -76,7 +76,9 @@ adding one.
   held before it starts
 - On Wayland what was copied can be pasted for as long as Skuff runs
 - The trash is the one other file browsers use on Linux. On macOS only for the
-  start-up disk, and without Finder's *Put Back*; on Windows not at all yet
+  start-up disk, and without Finder's *Put Back*. On Windows it is the recycle
+  bin, where a folder's size is not shown, and a stick has none
+- On Windows links are not copied
 - Copies keep permissions and times, but not extended attributes
 - The room left on a drive is not shown on Windows
 - Deleting with <kbd>Shift</kbd> cannot be undone, and there is no redo
