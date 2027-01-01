@@ -16,6 +16,8 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Opens files in the program your desktop has for them, or in another you choose
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
+- Rename many at once, by replacing a part of their names or by a pattern with
+  numbers. Every new name is shown first, and all are given or none
 - Files copied or cut here can be pasted in other programs, and theirs here
 - Drag files into a folder, the other pane, a step of the path or a place at the
   side; what letting go will do is said beside the pointer
@@ -70,7 +72,7 @@ adding one.
 
 ## What comes next
 
-1. Renaming many at once, search
+1. Search
 2. Dragging to and from other programs on X11, macOS and Windows
 
 ## Where things are
@@ -92,6 +94,7 @@ adding one.
 | `src/app.rs` | The browser; it does not know what it is drawn on |
 | `src/app/drag.rs` | Dragging |
 | `src/app/files.rs` | Its dialogs, its menu and what they start |
+| `src/app/rename.rs` | New names for several at once |
 | `src/app/look.rs` | The preview over the list |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |
 

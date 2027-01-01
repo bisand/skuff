@@ -12,7 +12,7 @@
 //!
 //! What is in an archive is copied too, and nothing else is done with it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write as _};
 use std::ops::ControlFlow;
@@ -38,10 +38,9 @@ pub enum Work {
         from: Vec<PathBuf>,
         to: PathBuf,
     },
-    Rename {
-        from: PathBuf,
-        to: PathBuf,
-    },
+    /// Each to a name of its own in the folder it is in. They may be each
+    /// other's.
+    Rename(Vec<(PathBuf, PathBuf)>),
     NewFolder(PathBuf),
     Trash(Vec<PathBuf>),
     /// For good. There is no undoing it.
@@ -128,7 +127,7 @@ impl Job {
         let verb = match work {
             Work::Copy { .. } => "Copying",
             Work::Move { .. } => "Moving",
-            Work::Rename { .. } => "Renaming",
+            Work::Rename(_) => "Renaming",
             Work::NewFolder(_) => "Making a folder",
             Work::Trash(_) => "Moving to the trash",
             Work::Delete(_) => "Deleting",
@@ -226,17 +225,7 @@ impl Worker {
                 None => self.bring(&from, &to, false),
             },
             Work::Move { from, to } => self.bring(&from, &to, true),
-            Work::Rename { from, to } => {
-                self.name(&from);
-                match rename(&from, &to) {
-                    Ok(()) => {
-                        self.report.made.push(to.clone());
-                        self.report.steps.push(Step::Moved { from, to });
-                    }
-                    Err(e) => self.problem(&from, &e),
-                }
-                Ok(())
-            }
+            Work::Rename(names) => self.rename_all(names),
             Work::NewFolder(dir) => {
                 match fs::create_dir(&dir) {
                     Ok(()) => {
@@ -284,6 +273,60 @@ impl Worker {
                 Ok(())
             }
         }
+    }
+
+    /// Gives all of them their names, or none: half of them numbered is worse
+    /// than none, and harder to put right.
+    fn rename_all(&mut self, names: Vec<(PathBuf, PathBuf)>) -> Result<(), Stop> {
+        // Some disks take `a` and `A` for the same.
+        let alike = |path: &Path| path.to_string_lossy().to_lowercase();
+        let wanted: HashSet<String> = names
+            .iter()
+            .filter(|(from, to)| alike(from) != alike(to))
+            .map(|(_, to)| alike(to))
+            .collect();
+        // Who has a name that another is to have goes aside first, or `1` could
+        // not be `2` while `2` is to be `3`.
+        let (mut moves, mut last) = (Vec::new(), Vec::new());
+        for (from, to) in &names {
+            let mut at = from.clone();
+            if wanted.contains(&alike(from)) {
+                at.as_mut_os_string().push(" (renaming)");
+                moves.push((from.clone(), at.clone()));
+            }
+            last.push((at, to.clone()));
+        }
+        moves.append(&mut last);
+        let mut done = Ok(());
+        for (from, to) in moves {
+            self.name(&from);
+            done = self.go_on();
+            if done.is_err() {
+                break;
+            }
+            if let Err(e) = rename(&from, &to) {
+                let rest = ["", "; no name was changed"][usize::from(names.len() > 1)];
+                self.problem(&from, &io::Error::other(format!("{e}{rest}")));
+                done = Err(Stop);
+                break;
+            }
+            self.report.steps.push(Step::Moved { from, to });
+        }
+        if done.is_ok() {
+            self.report.made = names.into_iter().map(|(_, to)| to).collect();
+            return Ok(());
+        }
+        // What cannot be given back can still be undone.
+        let steps = std::mem::take(&mut self.report.steps);
+        for step in steps.into_iter().rev() {
+            if let Step::Moved { from, to } = &step
+                && let Err(e) = rename(to, from)
+            {
+                self.problem(to, &e);
+                self.report.steps.insert(0, step);
+            }
+        }
+        self.go_on()
     }
 
     fn undo(&mut self, step: Step) -> Result<(), Stop> {

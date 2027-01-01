@@ -179,10 +179,7 @@ fn renaming_never_writes_over_and_can_change_only_the_case() {
     let scratch = Scratch::new("rename");
     let at = |name: &str| scratch.0.join(name);
     fs::write(at("other"), "other").unwrap();
-    let work = |from: &str, to: &str| Work::Rename {
-        from: at(from),
-        to: at(to),
-    };
+    let work = |from: &str, to: &str| Work::Rename(vec![(at(from), at(to))]);
     assert_eq!(run(work("note.txt", "other"), Answer::Replace).problems, 1);
     assert_eq!(
         (text(at("note.txt")), text(at("other"))),
@@ -423,4 +420,39 @@ fn what_is_copied_out_of_an_archive_is_all_there_and_led_nowhere() {
     );
     assert_eq!((report.problems, report.made.len()), (1, 0));
     assert_eq!(fs::read(&archive).unwrap(), archive::tests::tar());
+}
+
+#[test]
+fn names_can_go_round_and_are_all_given_or_given_back() {
+    let scratch = Scratch::new("rename-all");
+    let dir = scratch.0.join("one");
+    let here = || tree(&dir);
+    let files: Vec<String> = (1..=4).map(|n| format!("{n}=file {n}")).collect();
+    for n in 1..=4 {
+        fs::write(dir.join(n.to_string()), format!("file {n}")).unwrap();
+    }
+    fs::remove_dir_all(dir.join("deep")).unwrap();
+    assert_eq!(here(), files);
+    let all = |names: &[(&str, &str)]| {
+        let path = |(from, to): &(&str, &str)| (dir.join(from), dir.join(to));
+        Work::Rename(names.iter().map(path).collect())
+    };
+    // Each to the next, and the last to the first.
+    let round = [("1", "2"), ("2", "3"), ("3", "4"), ("4", "1")];
+    let report = run(all(&round), Answer::Stop);
+    assert_eq!((report.problems, report.made.len()), (0, 4));
+    assert_eq!(here(), ["1=file 4", "2=file 1", "3=file 2", "4=file 3"]);
+    assert_eq!(run(Work::Undo(report.steps), Answer::Stop).problems, 0);
+    assert_eq!(here(), files);
+    // One that is taken after all, and none is changed; nor by one that is
+    // longer than a name can be, when the others have theirs.
+    fs::write(dir.join("new"), "theirs").unwrap();
+    let before = here();
+    for bad in ["new", &"x".repeat(300)] {
+        let report = run(all(&[("1", "2"), ("3", "5"), ("2", bad)]), Answer::Stop);
+        assert_eq!((report.problems, report.steps.len()), (1, 0));
+        let said = report.problem.unwrap();
+        assert!(said.ends_with("no name was changed"), "{said}");
+        assert_eq!(here(), before);
+    }
 }

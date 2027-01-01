@@ -11,6 +11,7 @@ use denise_ui::widgets::{
     TextInput, open_menu_at,
 };
 
+use super::rename::Renaming;
 use super::{App, Command, Message};
 use crate::archive;
 use crate::clipboard::Clip;
@@ -27,9 +28,10 @@ pub enum Choice {
 }
 
 /// What a dialog is about.
-enum Asking {
+pub(super) enum Asking {
     NewFolder(PathBuf),
     Rename(PathBuf),
+    RenameAll(Renaming),
     Taken(Question),
     Delete(Vec<PathBuf>),
     With(Vec<PathBuf>, Vec<Program>),
@@ -37,12 +39,12 @@ enum Asking {
 }
 
 pub struct Dialog {
-    asking: Asking,
+    pub(super) asking: Asking,
     panel: NodeId,
-    lines: Vec<NodeId>,
+    pub(super) lines: Vec<NodeId>,
     /// What there is to choose among, and what it is scrolled in.
-    list: Option<(NodeId, NodeId)>,
-    input: Option<NodeId>,
+    pub(super) list: Option<(NodeId, NodeId)>,
+    pub(super) inputs: Vec<NodeId>,
     for_all: Option<NodeId>,
     buttons: Vec<NodeId>,
 }
@@ -288,10 +290,13 @@ impl App {
             Command::NewFolder => self.ask(Asking::NewFolder(dir)),
             Command::Rename => match one {
                 Some(path) if chosen.len() == 1 => self.ask(Asking::Rename(path)),
-                _ => {
-                    let said = "One at a time: Skuff does not rename several at once yet";
-                    self.notice = Some((Role::BaseContent, said.into()));
-                }
+                _ => match Renaming::new(self.panes[self.active].tab()) {
+                    Ok(renaming) => self.ask(Asking::RenameAll(renaming)),
+                    Err(name) => {
+                        let said = format!("“{}” can only be renamed alone", short(&name));
+                        self.notice = Some((Role::BaseContent, said));
+                    }
+                },
             },
             Command::Undo => match self.undo.pop() {
                 Some(steps) => self.start(Work::Undo(steps)),
@@ -501,7 +506,6 @@ impl App {
     fn open_menu(&mut self, index: usize, at: Point) {
         let split = self.is_split();
         let some = !self.panes[index].tab().marked.is_empty();
-        let one = self.panes[index].tab().marked.len() == 1;
         // In an archive there is only looking, and copying out of it.
         let free = archive::split(&self.panes[index].tab().dir).is_none();
         let mut rows = vec![
@@ -532,7 +536,7 @@ impl App {
             ]);
         }
         rows.extend([
-            Some(("Rename…", "F2", one && free, Command::Rename)),
+            Some(("Rename…", "F2", some && free, Command::Rename)),
             Some(("Move to the trash", "Delete", some && free, Command::Trash)),
             None,
             Some(("New folder…", "Cmd+Shift+N", free, Command::NewFolder)),
@@ -622,10 +626,14 @@ impl App {
     fn ask(&mut self, asking: Asking) {
         self.let_go();
         let (lines, buttons) = said(&asking);
-        let name = match &asking {
-            Asking::NewFolder(_) => Some("New folder".to_owned()),
-            Asking::Rename(path) => Some(name_of(path)),
-            _ => None,
+        // What is in each field, and what one is for.
+        let fields = match &asking {
+            Asking::NewFolder(_) => vec![("New folder".to_owned(), "")],
+            Asking::Rename(path) => vec![(name_of(path), "")],
+            Asking::RenameAll(_) => ["Find", "Replace with"]
+                .map(|what| (String::new(), what))
+                .into(),
+            _ => Vec::new(),
         };
         let ui = &mut self.ui;
         let nowhere = Rect::new(0, 0, 0, 0);
@@ -637,30 +645,38 @@ impl App {
             .into_iter()
             .map(|line| ui.add(scene, Label::new(line), nowhere).expect(HERE))
             .collect();
-        let mut list = None;
-        if let Asking::With(_, programs) = &asking {
-            let rows = rows(programs);
-            let first = rows.iter().position(Option::is_some);
-            let items = rows.iter().enumerate().map(|(at, row)| match row {
-                Some(program) => ListItem::new(programs[*program].name.clone()),
-                None if at == 0 && programs[0].fits => ListItem::new("For this kind").disabled(),
-                None => ListItem::new("Others").disabled(),
-            });
-            let items = List::inert(items)
-                .with_selected(first)
-                .on_activate(|_| Message::Choice(Choice::Yes))
-                .soft(Role::Base200);
+        let list = match &asking {
+            Asking::With(_, programs) => {
+                let rows = rows(programs);
+                let first = rows.iter().position(Option::is_some);
+                let items = rows.iter().enumerate().map(|(at, row)| match row {
+                    Some(program) => ListItem::new(programs[*program].name.clone()),
+                    None if at == 0 && programs[0].fits => {
+                        ListItem::new("For this kind").disabled()
+                    }
+                    None => ListItem::new("Others").disabled(),
+                });
+                let items = List::inert(items).with_selected(first);
+                Some(items.on_activate(|_| Message::Choice(Choice::Yes)))
+            }
+            Asking::RenameAll(renaming) => Some(List::inert(renaming.rows())),
+            _ => None,
+        };
+        let list = list.map(|items| {
+            let items = items.soft(Role::Base200);
             let view = ui.add(scene, Panel::default(), nowhere).expect(HERE);
             ui.set_scrollable(view, true);
-            list = Some((view, ui.add(view, items, nowhere).expect(HERE)));
-        }
-        let mut typed = None;
-        let input = name.map(|text| {
-            let input = TextInput::new().with_submit(Message::Choice(Choice::Yes));
-            let id = ui.add(scene, input, nowhere).expect(HERE);
-            typed = Some((id, text));
-            id
+            (view, ui.add(view, items, nowhere).expect(HERE))
         });
+        let mut typed = None;
+        let mut inputs = Vec::new();
+        for (text, what) in fields {
+            let input = TextInput::new().with_placeholder(what);
+            let input = input.with_submit(Message::Choice(Choice::Yes));
+            let id = ui.add(scene, input, nowhere).expect(HERE);
+            inputs.push(id);
+            typed = typed.or(Some((id, text)));
+        }
         // The ending is what says what a file is, and seldom what is changed.
         let stem = match &asking {
             Asking::Rename(path) if !path.is_dir() => path.file_stem(),
@@ -679,7 +695,9 @@ impl App {
             })
             .collect();
         // Where there is nothing to type, on what does no harm.
-        let first = input
+        let first = inputs
+            .first()
+            .copied()
             .or(list.map(|(_, list)| list))
             .or(buttons.first().copied());
         self.dialog = Some(Dialog {
@@ -687,7 +705,7 @@ impl App {
             panel,
             lines,
             list,
-            input,
+            inputs,
             for_all,
             buttons,
         });
@@ -713,7 +731,7 @@ impl App {
         let (screen_width, screen_height) = (self.size.width as i32, self.size.height as i32);
         let width = (em * 34).min(screen_width - gap * 2).max(0);
         let line = em * 3 / 2;
-        let rows = i32::from(dialog.input.is_some()) + i32::from(dialog.for_all.is_some()) + 1;
+        let rows = dialog.inputs.len() as i32 + i32::from(dialog.for_all.is_some()) + 1;
         let mut height = em * 2 + line * dialog.lines.len() as i32 + (row + gap) * rows;
         // As much of the list as there is, and is room for.
         let theme = *self.ui.theme();
@@ -751,7 +769,7 @@ impl App {
             ui.set_layout(list, Rect::new(0, 0, inner, listed.0));
             y += listed.1 + gap;
         }
-        if let Some(id) = dialog.input {
+        for &id in &dialog.inputs {
             ui.set_layout(id, Rect::new(x, y, inner, row));
             if let Some(input) = ui.widget_mut::<TextInput<Message>>(id) {
                 input.set_style(style);
@@ -833,7 +851,12 @@ impl App {
             return;
         };
         let text = |id| self.ui.widget::<TextInput<Message>>(id);
-        let typed = dialog.input.and_then(text).map(|i| i.text().to_owned());
+        let typed = dialog
+            .inputs
+            .first()
+            .copied()
+            .and_then(text)
+            .map(|i| i.text().to_owned());
         let list = |(_, id)| self.ui.widget::<List<Message>>(id);
         let row = dialog.list.and_then(list).and_then(List::selected);
         let all = |id| self.ui.widget::<Checkbox<Message>>(id);
@@ -841,6 +864,12 @@ impl App {
 
         // A name that cannot be one leaves the dialog where it is.
         if choice == Choice::Yes
+            && let Asking::RenameAll(renaming) = &dialog.asking
+        {
+            if renaming.work().is_none() {
+                return;
+            }
+        } else if choice == Choice::Yes
             && let Some(name) = &typed
             && let Err(why) = check(name)
         {
@@ -876,7 +905,12 @@ impl App {
                 // was shown as.
                 if typed != name_of(&from) {
                     let to = from.with_file_name(typed);
-                    self.start(Work::Rename { from, to });
+                    self.start(Work::Rename(vec![(from, to)]));
+                }
+            }
+            (Asking::RenameAll(renaming), _) => {
+                if let Some(work) = renaming.work() {
+                    self.start(work);
                 }
             }
             (Asking::With(files, mut programs), _) => {
@@ -939,6 +973,15 @@ fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
             ],
             vec![cancel, ("Rename", Choice::Yes, yes)],
         ),
+        Asking::RenameAll(renaming) => (
+            vec![
+                format!("Rename {}", count(renaming.len())),
+                "Leave Find empty to make whole new names:".into(),
+                "* is the old name, # counts 1, 2 and ## 01, 02".into(),
+                "Nothing changes yet".into(),
+            ],
+            vec![cancel, ("Rename", Choice::Yes, yes)],
+        ),
         Asking::Delete(paths) => {
             let what = match &paths[..] {
                 [path] => format!("“{}”", short(&name_of(path))),
@@ -992,7 +1035,7 @@ fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
 }
 
 /// Why this cannot be a name, if it cannot.
-fn check(name: &str) -> Result<(), &'static str> {
+pub(super) fn check(name: &str) -> Result<(), &'static str> {
     if name.trim().is_empty() {
         Err("It needs a name")
     } else if name == "." || name == ".." {
@@ -1007,12 +1050,15 @@ fn check(name: &str) -> Result<(), &'static str> {
 /// A name with its middle taken out if it is a long one: both its beginning
 /// and its ending say what it is.
 pub(super) fn short(name: &str) -> String {
-    const LONGEST: usize = 40;
+    cut(name, 40)
+}
+
+pub(super) fn cut(name: &str, longest: usize) -> String {
     let count = name.chars().count();
-    if count <= LONGEST {
+    if count <= longest {
         return name.to_owned();
     }
-    let start = name.chars().take(LONGEST - 13);
+    let start = name.chars().take(longest - 13);
     let end = name.chars().skip(count - 12);
     start.chain(['…']).chain(end).collect()
 }

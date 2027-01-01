@@ -62,7 +62,8 @@ Shows FOLDER, or the home folder.
   drag                  move, or to another drive copy; Ctrl copies and Shift
                         moves (on a Mac Option and Cmd), Escape lets go;
                         on Wayland to and from other programs too
-  F2, Ctrl+Shift+N      rename, new folder
+  F2                    rename; with several chosen, all of them at once
+  Ctrl+Shift+N          new folder
   Delete                to the trash; with Shift, for good, after asking
   Ctrl+Z                take back the last thing done
 

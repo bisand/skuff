@@ -1063,3 +1063,61 @@ fn an_archive_is_gone_into_looked_in_and_copied_from_and_never_changed() {
     std::fs::remove_dir_all(beside.parent().unwrap()).unwrap();
     assert_eq!(std::fs::read(scratch.0.join("a.tar")).unwrap(), tar);
 }
+
+#[test]
+fn several_are_renamed_at_once_as_they_are_shown() {
+    let scratch = Scratch::new("rename-all");
+    for n in 1..=3 {
+        std::fs::write(scratch.0.join(format!("IMG_{n}.jpeg")), n.to_string()).unwrap();
+    }
+    let mut hand = Hand::at(&scratch);
+    hand.type_in("img");
+    hand.key(KeyCode::Enter, NONE);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    assert_eq!(hand.marked().len(), 3);
+    hand.key(KeyCode::F2, NONE);
+    let shown = |hand: &Hand| {
+        let dialog = hand.app.dialog.as_ref().unwrap();
+        let ui = &hand.app.ui;
+        let line = ui.widget::<Label>(*dialog.lines.last().unwrap()).unwrap();
+        let list = ui.widget::<List<Message>>(dialog.list.unwrap().1).unwrap();
+        let rows = list.items().iter();
+        let rows: Vec<_> = rows
+            .map(|i| format!("{} {}", i.text(), i.trailing()))
+            .collect();
+        (
+            line.text().to_owned(),
+            rows.join("\n").trim_end().to_owned(),
+        )
+    };
+    assert_eq!(shown(&hand).0, "Nothing changes yet");
+    hand.key(KeyCode::Enter, NONE);
+    hand.type_in("IMG_");
+    hand.key(KeyCode::Tab, NONE);
+    hand.type_in("note.txt");
+    let (said, rows) = shown(&hand);
+    assert_eq!(said, "3 of 3 change");
+    assert!(rows.starts_with("IMG_1.jpeg  →  note.txt1.jpeg"), "{rows}");
+    // Anew, with a name that cannot be: nothing happens before it can.
+    hand.key(KeyCode::Tab, Modifiers::SHIFT);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.key(KeyCode::Backspace, NONE);
+    let (said, rows) = shown(&hand);
+    assert_eq!(said, "“note.txt.jpeg”: used twice  (and 2 more)");
+    assert!(rows.ends_with("used twice"), "{rows}");
+    hand.key(KeyCode::Enter, NONE);
+    assert!(hand.app.dialog.is_some() && !hand.app.is_working());
+    hand.key(KeyCode::Tab, NONE);
+    hand.key(KeyCode::A, Modifiers::CTRL);
+    hand.type_in("Trip ##");
+    hand.key(KeyCode::Enter, NONE);
+    hand.work();
+    for n in 1..=3 {
+        let now = scratch.0.join(format!("Trip 0{n}.jpeg"));
+        assert_eq!(std::fs::read_to_string(now).unwrap(), n.to_string());
+    }
+    hand.key(KeyCode::Z, Modifiers::CTRL);
+    hand.work();
+    assert!(scratch.0.join("IMG_3.jpeg").exists());
+    assert!(!scratch.0.join("Trip 01.jpeg").exists());
+}

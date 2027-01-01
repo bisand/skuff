@@ -6,6 +6,7 @@
 mod drag;
 mod files;
 mod look;
+mod rename;
 
 use std::collections::VecDeque;
 use std::io;
@@ -855,6 +856,7 @@ impl App {
         for message in self.ui.drain_messages().collect::<Vec<_>>() {
             self.on(message);
         }
+        self.show_names();
         // A field says nothing as it is typed in, so the filter is looked at.
         let pane = &mut self.panes[self.active];
         let typed = self
