@@ -104,6 +104,9 @@ adding one.
   is the system that shows and empties it, not Skuff
 - Dropping something on *Trash* at the side does nothing, and what is in the trash
   is not searched below its top
+- On btrfs, what was thrown away in a subvolume that is not mounted by itself is
+  in a trash at its top, which is not shown. <kbd>Ctrl</kbd>+<kbd>Z</kbd> still
+  takes it back while Skuff is open
 - On Linux the machine's own disks are at the side only once something has
   mounted them, and there are no phones and no network places
 - Another program's *Show in folder* does not open Skuff where the desktop has
