@@ -327,6 +327,10 @@ fn moving_to_another_disk_takes_away_only_what_arrived() {
         text(at.info.as_ref().unwrap())
             .contains(&format!("\nPath=skuff-{}/x%20y\n", std::process::id()))
     );
+    // Where it is found when the trash is looked in.
+    let all = trash::list().unwrap();
+    let found = all.iter().find(|entry| Path::new(&entry.name) == at.at);
+    assert_eq!(found.unwrap().was, Some(shm.join("x y")));
     let info = at.info.clone().unwrap();
     assert_eq!(run(Work::Undo(report.steps), Answer::Stop).problem, None);
     assert_eq!(text(shm.join("x y")), "there");
@@ -459,4 +463,39 @@ fn names_can_go_round_and_are_all_given_or_given_back() {
         assert!(said.ends_with("no name was changed"), "{said}");
         assert_eq!(here(), before);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_is_put_back_is_where_it_was_and_writes_over_nothing() {
+    use crate::trash::shown::tests::thrown_away;
+
+    let scratch = Scratch::new("put-back");
+    let notes = scratch.0.join(format!(
+        ".Trash-{}/info",
+        rustix::process::getuid().as_raw()
+    ));
+    let at = thrown_away(&scratch.0, "a", "gone/a");
+    let report = run(Work::PutBack(vec![at.clone()]), Answer::Stop);
+    assert_eq!(report.problem, None);
+    assert_eq!(text(scratch.0.join("gone/a")), "a");
+    assert_eq!(tree(&notes), [""; 0]);
+    // Taken back, it is in the trash again and not at its old name there.
+    assert_eq!(run(Work::Undo(report.steps), Answer::Stop).problem, None);
+    assert!(!scratch.0.join("gone/a").exists());
+
+    // A name that is taken since.
+    let at = thrown_away(&scratch.0, "b", "note.txt");
+    let report = run(Work::PutBack(vec![at.clone()]), Answer::Skip);
+    assert_eq!((report.problem, at.exists()), (None, true));
+    assert_eq!(tree(&notes).len(), 1);
+    run(Work::PutBack(vec![at.clone()]), Answer::KeepBoth);
+    assert_eq!(text(scratch.0.join("note.txt")), "hello");
+    assert_eq!(text(scratch.0.join("note 2.txt")), "b");
+    assert_eq!(tree(&notes), [""; 0]);
+
+    // And what is deleted from there leaves no note.
+    let at = thrown_away(&scratch.0, "c", "c");
+    assert_eq!(run(Work::Delete(vec![at]), Answer::Stop).problem, None);
+    assert_eq!(tree(&notes), [""; 0]);
 }

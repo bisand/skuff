@@ -23,6 +23,9 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 - Opens files in the program your desktop has for them, or in another you choose
 - Copy, move, rename, new folder, trash and undo, by key or by the menu on the
   secondary button; copying goes on while you do something else
+- On Linux, *Trash* at the side shows what was thrown away, at home and on every
+  disk, by other programs too, and where it was. Put it back, delete it for good,
+  or empty the trash, from the menu on the secondary button
 - Rename many at once, by replacing a part of their names or by a pattern with
   numbers. Every new name is shown first, and all are given or none
 - Files copied or cut here can be pasted in other programs, and theirs here
@@ -97,7 +100,10 @@ adding one.
 - On Wayland what was copied can be pasted for as long as Skuff runs
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*. On Windows it is the recycle
-  bin, where a folder's size is not shown, and a stick has none
+  bin, where a folder's size is not shown, and a stick has none. On those two it
+  is the system that shows and empties it, not Skuff
+- Dropping something on *Trash* at the side does nothing, and what is in the trash
+  is not searched below its top
 - On Linux the machine's own disks are at the side only once something has
   mounted them, and there are no phones and no network places
 - Another program's *Show in folder* does not open Skuff where the desktop has
@@ -124,7 +130,8 @@ adding one.
 | `src/preview.rs` | What there is to see in a file |
 | `src/opener.rs` | Opening files in other programs |
 | `src/programs.rs` | Which programs there are to open a file with |
-| `src/trash.rs` | The trash |
+| `src/trash.rs` | The trash: throwing things away |
+| `src/trash/shown.rs` | What is in it, and where that was |
 | `src/places.rs` | The side bar |
 | `src/drives.rs` | Drives that are plugged in: opening and ejecting them |
 | `src/crumbs.rs` | The path bar |

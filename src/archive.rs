@@ -108,6 +108,7 @@ impl Item {
             size: (self.kind == Kind::File).then_some(self.size),
             modified: self.modified,
             hidden: label.starts_with('.'),
+            was: None,
             line: None,
             label,
             name,

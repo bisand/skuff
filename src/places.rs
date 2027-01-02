@@ -84,6 +84,10 @@ pub fn all(plugged: &[Drive]) -> Vec<Place> {
         let named = user_dirs(&home);
         places.push(Place::folder("Home".into(), home, &icons::HOME));
         places.extend(named.into_iter().filter(|p| p.dir.is_dir()));
+        if cfg!(target_os = "linux") {
+            let trash = crate::trash::PLACE.into();
+            places.push(Place::folder("Trash".into(), trash, &icons::TRASH));
+        }
     }
     places.extend(drives());
     for drive in plugged {
@@ -191,7 +195,7 @@ fn drives() -> Vec<Place> {
 /// looked at themselves: a share that has gone away may never answer.
 #[cfg(target_os = "linux")]
 fn is_mounted(dir: &Path) -> bool {
-    std::fs::read_to_string("/proc/self/mountinfo").is_ok_and(|all| mounted_in(&all, dir))
+    mounts().iter().any(|mount| mount == dir)
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -199,16 +203,33 @@ fn is_mounted(_: &Path) -> bool {
     true
 }
 
-/// Whether a line of `mountinfo` has `dir` in its fifth field, where a space
-/// and what else would end it are written as `\040`.
-#[cfg(any(target_os = "linux", all(test, unix)))]
-fn mounted_in(all: &str, dir: &Path) -> bool {
-    let dir = dir.to_string_lossy();
-    let mut dir = dir.replace('\\', "\\134");
-    for (plain, written) in [(' ', "\\040"), ('\t', "\\011"), ('\n', "\\012")] {
-        dir = dir.replace(plain, written);
-    }
-    all.lines().any(|line| line.split(' ').nth(4) == Some(&dir))
+/// Where anything is mounted, which only Linux is asked.
+#[cfg(unix)]
+pub fn mounts() -> Vec<PathBuf> {
+    let all = std::fs::read("/proc/self/mountinfo").unwrap_or_default();
+    mounts_in(&all)
+}
+
+/// The fifth field of each line of `mountinfo`, where a space and what else
+/// would end it are written as `\040`.
+#[cfg(unix)]
+fn mounts_in(all: &[u8]) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    let lines = all.split(|&b| b == b'\n');
+    let fields = lines.filter_map(|line| line.split(|&b| b == b' ').nth(4));
+    let plain = |field: &[u8]| {
+        let mut parts = field.split(|&b| b == b'\\');
+        let mut out = parts.next().unwrap_or_default().to_vec();
+        for part in parts {
+            let (code, rest) = part.split_at(part.len().min(3));
+            out.push(code.iter().fold(0, |n: u8, b| {
+                n.wrapping_mul(8).wrapping_add(b.wrapping_sub(b'0'))
+            }));
+            out.extend(rest);
+        }
+        std::ffi::OsString::from_vec(out).into()
+    };
+    fields.map(plain).collect()
 }
 
 #[cfg(all(test, unix))]
@@ -232,9 +253,8 @@ mod tests {
     fn a_folder_for_a_drive_that_is_not_there_is_not_a_drive() {
         let all = "31 1 254:2 / / rw,relatime - ext4 /dev/vda2 rw\n\
                    90 31 8:1 / /media/Mine\\040bøker rw,nosuid - vfat /dev/sda1 rw\n";
-        assert!(mounted_in(all, Path::new("/media/Mine bøker")));
-        assert!(!mounted_in(all, Path::new("/media/Mine")));
-        assert!(!mounted_in(all, Path::new("/media/cdrom")));
+        let mounts = mounts_in(all.as_bytes());
+        assert_eq!(mounts, ["/", "/media/Mine bøker"].map(PathBuf::from));
     }
 
     #[test]

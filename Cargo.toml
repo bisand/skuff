@@ -12,7 +12,7 @@ publish = false
 #   cargo run --no-default-features --features console    the screen itself, Linux only
 [features]
 default = ["window"]
-window = ["dep:denise-winit", "dep:arboard", "dep:percent-encoding", "dep:wl-clipboard-rs"]
+window = ["dep:denise-winit", "dep:arboard", "dep:wl-clipboard-rs"]
 console = ["dep:denise-drm", "dep:denise-evdev", "dep:denise-fbdev", "dep:signal-hook"]
 
 [dependencies]
@@ -45,7 +45,6 @@ rustix = { version = "1", features = ["fs", "process"] }
 # What a desktop entry says to run, and which terminal it runs in.
 alpymist-core = { git = "https://github.com/bisand/alpymist" }
 # Wayland's clipboard, in the words other file browsers use.
-percent-encoding = { version = "2.3", optional = true }
 wl-clipboard-rs = { version = "0.9.5", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

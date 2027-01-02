@@ -8,9 +8,24 @@
 //!
 //! Always a rename, never a copy: it is as quick for a terabyte as for a note,
 //! and there is no half of one.
+//!
+//! On Linux it can be looked in as well, as if it were a folder: [`PLACE`].
 
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// The folder a tab is at when it shows what is in the trash. There is none of
+/// that name, and what is in it is in several: each is named by its whole path,
+/// which is what joining the two gives.
+// shortcut: on Linux only; for when somebody misses it on a Mac, where no note
+// says where things were, or on Windows, where they can be read as they are
+// written.
+pub const PLACE: &str = "trash:";
+
+/// Whether `dir` is that one.
+pub fn is(dir: &Path) -> bool {
+    dir == Path::new(PLACE)
+}
 
 /// One thing that is in the trash.
 #[derive(Clone, Debug)]
@@ -26,28 +41,38 @@ pub struct Trashed {
 /// Moves `path` to the trash.
 #[cfg(unix)]
 pub fn put(path: &Path) -> io::Result<Trashed> {
+    put_in(path, &own()?)
+}
+
+/// This account's own trash.
+#[cfg(unix)]
+fn own() -> io::Result<PathBuf> {
     // The tests throw a lot away, and not where it would be found.
     if cfg!(test) {
         let own = format!("skuff-thrown-away-{}", std::process::id());
-        return put_in(path, &std::env::temp_dir().join(own));
+        return Ok(std::env::temp_dir().join(own));
     }
     let home = crate::places::home().ok_or_else(|| io::Error::other("no home folder"))?;
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".local/share"));
-    let own = if cfg!(target_os = "macos") {
+    Ok(if cfg!(target_os = "macos") {
         home.join(".Trash")
     } else {
         data.join("Trash")
-    };
-    put_in(path, &own)
+    })
 }
+
+#[cfg(unix)]
+pub mod shown;
+#[cfg(unix)]
+pub use shown::{forget, is_files, list, origin};
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::put;
+pub use windows::{forget, is_files, list, origin, put};
 
 /// The path with no link in it but what it names, which must not be the trash
 /// at `own`: a trash cannot go in itself, nor can what is in it already.
@@ -90,9 +115,10 @@ fn put_in(path: &Path, own: &Path) -> io::Result<Trashed> {
     if cfg!(target_os = "macos") {
         return put_as(path, &trash, name, None);
     }
-    let (files, infos) = (trash.join("files"), trash.join("info"));
-    private_dir(&files)?;
-    private_dir(&infos)?;
+    private_dir(&trash.join("files"))?;
+    private_dir(&trash.join("info"))?;
+    let (files, infos) =
+        parts(&trash).ok_or_else(|| io::Error::other("the trash on that disk is not one"))?;
     let note = format!(
         "[Trash Info]\nPath={}\nDeletionDate={}\n",
         encoded(&noted),
@@ -172,32 +198,43 @@ fn top_of(path: &Path, disk: u64) -> PathBuf {
         .to_path_buf()
 }
 
-/// This account's trash on the disk mounted at `top`.
+/// Where a trash has its files and its notes, if it has: real folders, and no
+/// links to somewhere else.
 #[cfg(unix)]
-fn on_disk(top: &Path) -> io::Result<PathBuf> {
-    use std::os::unix::fs::MetadataExt as _;
+fn parts(trash: &Path) -> Option<(PathBuf, PathBuf)> {
+    let (files, infos) = (trash.join("files"), trash.join("info"));
+    let real = |dir: &PathBuf| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir());
+    (real(&files) && real(&infos)).then_some((files, infos))
+}
 
-    let id = rustix::process::getuid().as_raw();
+/// Where the trash of `id` can be on the disk mounted at `top`, the better first.
+#[cfg(unix)]
+fn on(top: &Path, id: u32) -> impl Iterator<Item = PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
     // One everybody shares counts only if it is a real folder where nobody can
     // take away what is another's: the specification's own two checks.
     let shared = top.join(".Trash");
     let safe =
         std::fs::symlink_metadata(&shared).is_ok_and(|m| m.is_dir() && m.mode() & 0o1000 != 0);
-    if safe {
-        let own = shared.join(id.to_string());
-        if private_dir(&own).is_ok() && is_ours(&own, id) {
+    let shared = safe.then(|| shared.join(id.to_string()));
+    shared.into_iter().chain([top.join(format!(".Trash-{id}"))])
+}
+
+/// This account's trash on the disk mounted at `top`, made if there is none.
+#[cfg(unix)]
+fn on_disk(top: &Path) -> io::Result<PathBuf> {
+    let id = rustix::process::getuid().as_raw();
+    let mut made = Ok(());
+    for own in on(top, id) {
+        made = private_dir(&own);
+        if made.is_ok() && is_ours(&own, id) {
             return Ok(own);
         }
     }
-    let own = top.join(format!(".Trash-{id}"));
-    private_dir(&own)?;
-    if is_ours(&own, id) {
-        Ok(own)
-    } else {
-        Err(io::Error::other(
-            "the trash on that disk is somebody else's",
-        ))
-    }
+    made?;
+    Err(io::Error::other(
+        "the trash on that disk is somebody else's",
+    ))
 }
 
 /// Whether `dir` is a real folder and belongs to `id`: a stick from elsewhere
@@ -222,6 +259,26 @@ pub fn encoded(path: &Path) -> String {
         }
     }
     out
+}
+
+/// And back again.
+#[cfg(unix)]
+pub fn decoded(text: &[u8]) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt as _;
+    let digit = |at: usize| char::from(*text.get(at)?).to_digit(16);
+    let (mut out, mut at) = (Vec::new(), 0);
+    while let Some(&b) = text.get(at) {
+        if b == b'%'
+            && let (Some(high), Some(low)) = (digit(at + 1), digit(at + 2))
+        {
+            out.push((high * 16 + low) as u8);
+            at += 3;
+        } else {
+            out.push(b);
+            at += 1;
+        }
+    }
+    std::ffi::OsString::from_vec(out).into()
 }
 
 #[cfg(all(test, unix))]
@@ -260,5 +317,7 @@ mod tests {
     #[test]
     fn a_path_is_noted_as_a_url_would_have_it() {
         assert_eq!(encoded(Path::new("/a b/å%.txt")), "/a%20b/%C3%A5%25.txt");
+        assert_eq!(decoded(b"/a%20b/%C3%A5%25.txt"), Path::new("/a b/å%.txt"));
+        assert_eq!(decoded(b"%zz%4"), Path::new("%zz%4"));
     }
 }

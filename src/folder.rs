@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// One thing in a folder.
@@ -21,12 +21,24 @@ pub struct Entry {
     pub folder: bool,
     /// In bytes; `None` for a folder.
     pub size: Option<u64>,
+    /// In the trash, when it was thrown away.
     pub modified: Option<SystemTime>,
     pub hidden: bool,
+    /// In the trash, where it was, if that is known.
+    pub was: Option<PathBuf>,
+}
+
+/// Whether what is in `dir` is only looked at and copied out of it: nothing can
+/// be put there as it is in a folder.
+pub fn is_fixed(dir: &Path) -> bool {
+    crate::trash::is(dir) || crate::archive::split(dir).is_some()
 }
 
 /// Reads `dir`, in no particular order.
 pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
+    if crate::trash::is(dir) {
+        return crate::trash::list();
+    }
     if let Some((archive, inside)) = crate::archive::split(dir) {
         return crate::archive::read(&archive, &inside);
     }
@@ -53,6 +65,7 @@ pub fn entry(path: &Path, name: OsString, hidden: bool) -> Entry {
         size: meta.as_ref().filter(|_| !dir).map(std::fs::Metadata::len),
         modified: meta.as_ref().and_then(|m| m.modified().ok()),
         hidden,
+        was: None,
         name,
     }
 }
@@ -202,6 +215,7 @@ mod tests {
             modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(age)),
             line: None,
             hidden: name.starts_with('.'),
+            was: None,
         }
     }
 

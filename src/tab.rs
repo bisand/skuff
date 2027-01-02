@@ -10,6 +10,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use crate::archive;
 use crate::folder::{self, Entry, View};
 use crate::search::{self, Found, Wanted};
+use crate::trash;
 
 /// Wakes the screen when a folder has been read, where that has to be asked for.
 pub static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -108,6 +109,9 @@ impl Tab {
 
     /// The folder's own name, or the whole path for one that has none.
     pub fn title(&self) -> String {
+        if trash::is(&self.dir) {
+            return "Trash".into();
+        }
         folder::printable(&self.dir.file_name().map_or_else(
             || self.dir.to_string_lossy().into_owned(),
             |name| name.to_string_lossy().into_owned(),
@@ -152,6 +156,10 @@ impl Tab {
     /// Takes the filter to be for the folders below as well, until the tab goes
     /// somewhere: for names, or for what is `inside` files.
     pub fn search_below(&mut self, inside: bool) {
+        // Of what is in the trash, only the names.
+        if trash::is(&self.dir) {
+            return;
+        }
         if !self.deep || self.inside != inside {
             (self.deep, self.inside) = (true, inside);
             if !self.view.filter.is_empty() {
@@ -239,9 +247,15 @@ impl Tab {
         }
     }
 
+    /// The folder above, if there is one.
+    pub fn above(&self) -> Option<&Path> {
+        let above = self.dir.parent();
+        above.filter(|dir| !dir.as_os_str().is_empty())
+    }
+
     pub fn up(&mut self) {
-        if let Some(parent) = self.dir.parent() {
-            self.load(parent.to_path_buf(), Move::To);
+        if let Some(above) = self.above() {
+            self.load(above.to_path_buf(), Move::To);
         }
     }
 
@@ -260,7 +274,11 @@ impl Tab {
     /// Reads `dir` on a thread of its own: a share that has gone away can take
     /// minutes to say so. Until it answers, the tab shows what it did, and
     /// going somewhere else leaves the answer unread.
-    fn load(&mut self, dir: PathBuf, by: Move) {
+    fn load(&mut self, mut dir: PathBuf, by: Move) {
+        // Out of a folder in the trash is the trash, and not where it keeps them.
+        if trash::is_files(&dir) {
+            dir = trash::PLACE.into();
+        }
         let (send, answer) = channel();
         let from = dir.clone();
         std::thread::spawn(move || {

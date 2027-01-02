@@ -187,6 +187,22 @@ pub static DRIVE: Icon = Icon::new(&[
     Shape::back(&[(70, 68), (82, 68), (82, 75), (70, 75)]),
 ]);
 
+pub static TRASH: Icon = Icon::new(&[
+    Shape::fore(&[
+        (38, 6),
+        (62, 6),
+        (62, 14),
+        (88, 14),
+        (88, 24),
+        (12, 24),
+        (12, 14),
+        (38, 14),
+    ]),
+    Shape::fore(&[(18, 30), (82, 30), (76, 94), (24, 94)]),
+    Shape::back(&[(36, 40), (43, 40), (45, 84), (38, 84)]),
+    Shape::back(&[(57, 40), (64, 40), (62, 84), (55, 84)]),
+]);
+
 pub static BACK: Icon = Icon::new(&[Shape::fore(&[
     (60, 14),
     (71, 25),
@@ -252,7 +268,7 @@ pub fn of(entry: &Entry) -> (&'static Icon, Role) {
     if entry.folder {
         return (&FOLDER, Role::Primary);
     }
-    let ending = Path::new(&entry.name).extension().unwrap_or_default();
+    let ending = Path::new(&entry.label).extension().unwrap_or_default();
     match ending.to_string_lossy().to_lowercase().as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "tif" | "tiff" | "avif"
         | "heic" | "ico" | "raw" | "xcf" | "psd" => (&IMAGE, Role::Success),
@@ -294,6 +310,7 @@ mod tests {
                 modified: None,
                 line: None,
                 hidden: false,
+                was: None,
             })
             .0
         };

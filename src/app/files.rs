@@ -18,6 +18,7 @@ use crate::clipboard::Clip;
 use crate::folder::{self, Key, name_of};
 use crate::ops::{self, Answer, Job, News, Question, Report, Work};
 use crate::programs::Program;
+use crate::trash;
 
 /// What a button in a dialog says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +35,8 @@ pub(super) enum Asking {
     RenameAll(Renaming),
     Taken(Question),
     Delete(Vec<PathBuf>),
+    /// All of these are all that is in the trash.
+    Empty(Vec<PathBuf>),
     With(Vec<PathBuf>, Vec<Program>),
     /// The one of the drive with this id, and what it is called.
     Passphrase(String, String),
@@ -256,7 +259,25 @@ impl App {
             self.notice = Some((Role::BaseContent, said.into()));
             return;
         }
-        let needs_some = !matches!(command, Command::Paste | Command::NewFolder | Command::Undo);
+        let in_trash = trash::is(&dir);
+        if in_trash
+            && matches!(
+                command,
+                Command::Cut
+                    | Command::Paste
+                    | Command::MoveOver
+                    | Command::Rename
+                    | Command::NewFolder
+            )
+        {
+            let said = "What is in the trash can be put back, copied or deleted";
+            self.notice = Some((Role::BaseContent, said.into()));
+            return;
+        }
+        let needs_some = !matches!(
+            command,
+            Command::Paste | Command::NewFolder | Command::Undo | Command::Empty
+        );
         if needs_some && chosen.is_empty() {
             return;
         }
@@ -279,8 +300,8 @@ impl App {
                 let Some(to) = other else {
                     return;
                 };
-                if archive::split(&to).is_some() {
-                    let said = "Nothing can be put in an archive";
+                if folder::is_fixed(&to) {
+                    let said = "Nothing can be put there";
                     self.notice = Some((Role::BaseContent, said.into()));
                     return;
                 }
@@ -291,8 +312,15 @@ impl App {
                 });
             }
             Command::OpenWith if self.few_enough(&chosen) => self.look_for_programs(chosen),
-            Command::Trash => self.start(Work::Trash(chosen)),
-            Command::Delete => self.ask(Asking::Delete(chosen)),
+            Command::Trash if !in_trash => self.start(Work::Trash(chosen)),
+            Command::Trash | Command::Delete => self.ask(Asking::Delete(chosen)),
+            Command::InFolder if in_trash => self.start(Work::PutBack(chosen)),
+            Command::Empty if in_trash => {
+                // What is shown, and not what has come there since.
+                let all = self.panes[self.active].tab().entries.iter();
+                let all = all.map(|e| dir.join(&e.name)).collect();
+                self.ask(Asking::Empty(all));
+            }
             Command::NewFolder => self.ask(Asking::NewFolder(dir)),
             Command::Rename => match one {
                 Some(path) if chosen.len() == 1 => self.ask(Asking::Rename(path)),
@@ -517,6 +545,24 @@ impl App {
     fn open_menu(&mut self, index: usize, at: Point) {
         let split = self.is_split();
         let some = !self.panes[index].tab().marked.is_empty();
+        let anchor = self.panes[index].nodes.table;
+        if trash::is(&self.panes[index].tab().dir) {
+            let any = !self.panes[index].tab().entries.is_empty();
+            let rows = [
+                Some(("Put back", "Shift+Enter", some, Command::InFolder)),
+                None,
+                Some(("Open", "Enter", some, Command::Open)),
+                Some(("Preview", "Space", some, Command::Look)),
+                Some(("Copy", "Cmd+C", some, Command::Copy)),
+                None,
+                Some(("Delete for good…", "Delete", some, Command::Delete)),
+                Some(("Empty the trash…", "", any, Command::Empty)),
+                None,
+                Some(("Undo", "Cmd+Z", !self.undo.is_empty(), Command::Undo)),
+            ];
+            self.show_menu(anchor, Rect::new(at.x, at.y, 1, 1), &rows, |item, _| item);
+            return;
+        }
         // In an archive there is only looking, and copying out of it.
         let free = archive::split(&self.panes[index].tab().dir).is_none();
         let mut rows = vec![
@@ -563,7 +609,6 @@ impl App {
             Some(("New folder…", "Cmd+Shift+N", free, Command::NewFolder)),
             Some(("Undo", "Cmd+Z", !self.undo.is_empty(), Command::Undo)),
         ]);
-        let anchor = self.panes[index].nodes.table;
         self.show_menu(anchor, Rect::new(at.x, at.y, 1, 1), &rows, |item, _| item);
     }
 
@@ -609,6 +654,11 @@ impl App {
             Some(("Read again", "F5", true, Command::Again)),
             Some(("Quit", "Cmd+Q", true, Command::Quit)),
         ];
+        if trash::is(&dir) {
+            let any = !self.panes[index].tab().entries.is_empty();
+            rows.insert(0, Some(("Empty the trash…", "", any, Command::Empty)));
+            rows.insert(1, None);
+        }
         if self.to_eject.is_some() {
             let last = rows.len() - 1;
             rows.insert(last, Some(("Eject the drive", "", true, Command::Eject)));
@@ -958,7 +1008,7 @@ impl App {
                     self.open_files(files, Some(programs.swap_remove(at)));
                 }
             }
-            (Asking::Delete(paths), _) => self.start(Work::Delete(paths)),
+            (Asking::Delete(paths) | Asking::Empty(paths), _) => self.start(Work::Delete(paths)),
             (Asking::Passphrase(id, _), _) => self.open_drive(id, typed),
             (Asking::Quit, _) => {
                 self.stop_jobs();
@@ -1035,6 +1085,13 @@ fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
                 vec![cancel, ("Delete", Choice::Yes, Role::Error)],
             )
         }
+        Asking::Empty(paths) => (
+            vec![
+                format!("Empty the trash, with {} in it?", count(paths.len())),
+                "That is deleted for good, and cannot be put back.".into(),
+            ],
+            vec![cancel, ("Empty", Choice::Yes, Role::Error)],
+        ),
         Asking::With(paths, _) => (
             vec![match &paths[..] {
                 [path] => format!("Open “{}” with", short(&name_of(path))),

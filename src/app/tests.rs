@@ -1367,3 +1367,53 @@ fn what_is_in_files_is_searched_for_with_the_same_key_again() {
     hand.key(KeyCode::F, below);
     assert_eq!(hand.rows(), ["note.txt"], "by name once more");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn what_was_thrown_away_is_found_in_the_trash_and_put_back() {
+    let scratch = Scratch::new("in-trash");
+    let mut hand = Hand::at(&scratch);
+    hand.key(KeyCode::End, NONE);
+    hand.key(KeyCode::Delete, NONE);
+    hand.work();
+    assert_eq!(hand.rows(), ["one", "two"]);
+
+    let places = &hand.app.places;
+    let trash = places.iter().position(|p| p.label == "Trash").unwrap();
+    hand.app.go_to_place(trash);
+    hand.settle();
+    // The other tests throw things away too.
+    let was = Some(scratch.0.join("note.txt"));
+    let tab = hand.app.panes[0].tab();
+    let mine = |row: &usize| tab.entry(*row).unwrap().was == was;
+    let row = (0..tab.shown.len()).find(mine).unwrap();
+    (tab.selected, tab.marked) = (Some(row), vec![row]);
+    let at = tab.chosen();
+    assert_eq!(hand.rows()[row], "note.txt");
+    assert!(hand.app.title().starts_with("Trash"));
+
+    // There is nowhere above it, and nothing comes in or is renamed there.
+    hand.key(KeyCode::Backspace, NONE);
+    hand.key(KeyCode::F2, NONE);
+    hand.key(KeyCode::X, Modifiers::CTRL);
+    assert!(hand.app.dialog.is_none() && trash::is(&hand.dir()));
+    assert_eq!(hand.app.clipboard.taking()().unwrap(), None);
+    // Deleting there is for good, and asked about; so is emptying it.
+    hand.key(KeyCode::Delete, NONE);
+    assert!(
+        matches!(&hand.app.dialog, Some(d) if matches!(&d.asking, files::Asking::Delete(p) if *p == at))
+    );
+    hand.key(KeyCode::Escape, NONE);
+    hand.app.run(Command::Empty);
+    assert!(
+        matches!(&hand.app.dialog, Some(d) if matches!(&d.asking, files::Asking::Empty(p) if p.contains(&at[0])))
+    );
+    hand.key(KeyCode::Escape, NONE);
+    assert!(!hand.app.is_working() && at[0].exists());
+
+    hand.key(KeyCode::Enter, Modifiers::SHIFT);
+    hand.work();
+    assert!(scratch.0.join("note.txt").is_file() && !at[0].exists());
+    hand.key(KeyCode::ArrowLeft, Modifiers::ALT);
+    assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
+}

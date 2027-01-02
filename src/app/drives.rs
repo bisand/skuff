@@ -8,7 +8,7 @@ use denise_ui::widgets::List;
 use super::files::Asking;
 use super::{App, Command, Message};
 use crate::drives::{Done, Task};
-use crate::places;
+use crate::{places, trash};
 
 impl App {
     /// The place at the side that is under `at`.
@@ -95,6 +95,9 @@ impl App {
             for tab in self.panes.iter_mut().flat_map(|p| &mut p.tabs) {
                 if gone.iter().any(|dir| tab.dir.starts_with(dir)) {
                     tab.go(places::home().unwrap_or_else(|| "/".into()));
+                } else if trash::is(&tab.dir) {
+                    // Each drive has its own part of it.
+                    tab.refresh(Vec::new());
                 }
             }
             self.look_for_places();

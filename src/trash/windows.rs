@@ -50,6 +50,22 @@ fn put_away(path: &Path) -> io::Result<Trashed> {
     put_in(path, &own)
 }
 
+/// Nothing here goes to the trash as a place, so none of these is asked for it:
+/// see [`super::PLACE`].
+pub fn list() -> io::Result<Vec<crate::folder::Entry>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub fn origin(_: &Path) -> io::Result<PathBuf> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub fn is_files(_: &Path) -> bool {
+    false
+}
+
+pub fn forget(_: &Path) {}
+
 fn no_bin() -> io::Error {
     io::Error::other("there is no recycle bin on that drive")
 }

@@ -165,7 +165,6 @@ const ELSEWHERE: &str = "some of what was copied is not on this computer";
 #[cfg(all(feature = "window", unix, not(target_os = "macos")))]
 mod wayland {
     use std::io::Read as _;
-    use std::os::unix::ffi::OsStringExt as _;
     use std::sync::mpsc::channel;
     use std::time::Duration;
 
@@ -269,9 +268,8 @@ mod wayland {
             .map(|uri| {
                 let path = uri.strip_prefix(b"file://")?;
                 let path = path.strip_prefix(b"localhost").unwrap_or(path);
-                let path: Vec<u8> = percent_encoding::percent_decode(path).collect();
-                path.starts_with(b"/")
-                    .then(|| std::ffi::OsString::from_vec(path).into())
+                let path = crate::trash::decoded(path);
+                path.is_absolute().then_some(path)
             })
             .collect::<Option<_>>()
             .ok_or_else(|| io::Error::other(ELSEWHERE))

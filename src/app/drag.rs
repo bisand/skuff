@@ -11,9 +11,8 @@ use denise_ui::{NodeId, Offer};
 
 use super::files::{short, these};
 use super::{App, Message, steps};
-use crate::archive;
 use crate::crumbs::Crumbs;
-use crate::folder::name_of;
+use crate::folder::{self, name_of};
 use crate::ops::Work;
 use crate::places;
 
@@ -229,11 +228,11 @@ impl App {
             return None;
         };
         let to = self.folder_at(drag.at, &drag.paths)?;
-        if archive::split(&to).is_some() {
+        if folder::is_fixed(&to) {
             return None;
         }
         let copy = drag.held.contains(COPY)
-            || archive::split(&drag.from).is_some()
+            || folder::is_fixed(&drag.from)
             || !drag.held.contains(MOVE) && self.drive_of(&drag.from) != self.drive_of(&to);
         let inside_itself = drag.paths.iter().any(|path| to.starts_with(path));
         (!inside_itself && (copy || to != drag.from)).then_some((copy, to))
@@ -404,8 +403,9 @@ impl App {
         let Some(Hold::Dragging(drag)) = &mut self.hold else {
             return None;
         };
-        // Other programs know nothing of what is in an archive.
-        if drag.whose != Whose::Ours || archive::split(&drag.from).is_some() {
+        // Other programs know nothing of what is in an archive, nor of what the
+        // trash says of what they would take out of it.
+        if drag.whose != Whose::Ours || folder::is_fixed(&drag.from) {
             return None;
         }
         drag.whose = Whose::Known;

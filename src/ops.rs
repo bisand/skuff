@@ -43,6 +43,8 @@ pub enum Work {
     Rename(Vec<(PathBuf, PathBuf)>),
     NewFolder(PathBuf),
     Trash(Vec<PathBuf>),
+    /// Out of the trash, each to where it was.
+    PutBack(Vec<PathBuf>),
     /// For good. There is no undoing it.
     Delete(Vec<PathBuf>),
     Undo(Vec<Step>),
@@ -130,6 +132,7 @@ impl Job {
             Work::Rename(_) => "Renaming",
             Work::NewFolder(_) => "Making a folder",
             Work::Trash(_) => "Moving to the trash",
+            Work::PutBack(_) => "Putting back",
             Work::Delete(_) => "Deleting",
             Work::Undo(_) => "Undoing",
         };
@@ -246,6 +249,7 @@ impl Worker {
                 }
                 Ok(())
             }
+            Work::PutBack(paths) => paths.iter().try_for_each(|path| self.put_back(path)),
             Work::Delete(paths) => {
                 for path in paths {
                     self.go_on()?;
@@ -258,8 +262,9 @@ impl Worker {
                             fs::remove_file(&path)
                         }
                     });
-                    if let Err(e) = gone {
-                        self.problem(&path, &e);
+                    match gone {
+                        Ok(()) => trash::forget(&path),
+                        Err(e) => self.problem(&path, &e),
                     }
                 }
                 Ok(())
@@ -370,6 +375,41 @@ impl Worker {
         Ok(back)
     }
 
+    /// Has what came from `aside`, in the steps since `before`, be thrown away to
+    /// take it back.
+    fn undo_by_throwing_away(&mut self, before: usize, aside: &Path) {
+        for step in &mut self.report.steps[before..] {
+            if let Step::Moved { from, to } = step
+                && from.starts_with(aside)
+            {
+                *step = Step::Made(std::mem::take(to));
+            }
+        }
+    }
+
+    /// Moves what is at `at` in the trash to where it was. A name that is taken
+    /// since is asked about.
+    fn put_back(&mut self, at: &Path) -> Result<(), Stop> {
+        self.go_on()?;
+        self.name(at);
+        let to = trash::origin(at).and_then(|to| {
+            fs::create_dir_all(to.parent().unwrap_or(&to))?;
+            Ok(to)
+        });
+        let Some(to) = self.told_of(at, to)? else {
+            return Ok(());
+        };
+        let before = self.report.steps.len();
+        let brought = self.bring_as(at, to, true);
+        // With a new note: this one goes, unless some of it stayed.
+        self.undo_by_throwing_away(before, at);
+        if fs::symlink_metadata(at).is_err() {
+            trash::forget(at);
+        }
+        self.report.made.extend(brought?);
+        Ok(())
+    }
+
     // --------------------------------------------------------- out of an archive
 
     /// Copies what is in an archive: in one go through it into a hidden folder
@@ -398,14 +438,8 @@ impl Worker {
                 .collect();
             self.bring(&out, to, true)
         });
-        // To take it back is to throw it away: it is still in the archive.
-        for step in &mut self.report.steps[before..] {
-            if let Step::Moved { from, to } = step
-                && from.starts_with(&aside)
-            {
-                *step = Step::Made(std::mem::take(to));
-            }
-        }
+        // It is still in the archive.
+        self.undo_by_throwing_away(before, &aside);
         // What was skipped, or not come to.
         let _ = fs::remove_dir_all(&aside);
         done

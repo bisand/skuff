@@ -1873,7 +1873,6 @@ dependencies = [
  "denise-winit",
  "flate2",
  "lzma-rust2",
- "percent-encoding",
  "rustix 1.1.7",
  "ruzstd",
  "signal-hook",

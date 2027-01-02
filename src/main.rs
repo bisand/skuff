@@ -72,6 +72,10 @@ Shows FOLDER, or the home folder.
   Delete                to the trash; with Shift, for good, after asking
   Ctrl+Z                take back the last thing done
 
+  “Trash”, at the side on Linux, shows what was thrown away. Shift+Enter puts it
+  back where it was, Delete deletes it for good, after asking, and “Empty the
+  trash” is in the menu.
+
   Drives that are plugged in are at the side on Linux, where udisks2 is. Going
   to one opens it; “Eject”, in the menu and on the secondary button, lets
   go of it so that it can be taken out.

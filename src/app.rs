@@ -36,6 +36,7 @@ use crate::ops::{Job, Question, Step};
 use crate::places::{self, Place};
 use crate::programs::{self, Program};
 use crate::tab::Tab;
+use crate::trash;
 use drag::Hold;
 use files::{Choice, Dialog};
 use look::Look;
@@ -99,6 +100,7 @@ enum Command {
     NewFolder,
     Trash,
     Delete,
+    Empty,
     Undo,
     Eject,
 }
@@ -198,8 +200,47 @@ struct Pane {
     tabs: Vec<Tab>,
     current: usize,
     nodes: Nodes,
-    /// What the widgets were last made for: a search, and one in files.
-    made_for: (bool, bool),
+    /// What the widgets were last made for.
+    made_for: Listing,
+}
+
+/// What is in a list, which decides its columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listing {
+    Folder,
+    /// What was found below, by name or by what is in files.
+    Below,
+    Inside,
+    Trash,
+}
+
+impl Listing {
+    fn of(tab: &Tab) -> Self {
+        match (tab.deep, tab.inside) {
+            _ if trash::is(&tab.dir) => Self::Trash,
+            (false, _) => Self::Folder,
+            (true, false) => Self::Below,
+            (true, true) => Self::Inside,
+        }
+    }
+
+    /// The columns there are if there is room, and what each sorts by.
+    fn columns(self) -> Vec<(&'static str, Option<Key>)> {
+        let mut columns = vec![("Name", Some(Key::Name))];
+        columns.extend((self == Self::Inside).then_some(("Line", None)));
+        columns.extend(match self {
+            Self::Folder => None,
+            Self::Below | Self::Inside => Some(("Folder", None)),
+            Self::Trash => Some(("Was in", None)),
+        });
+        let when = if self == Self::Trash {
+            "Thrown away"
+        } else {
+            "Modified"
+        };
+        columns.extend([("Size", Some(Key::Size)), (when, Some(Key::Modified))]);
+        columns
+    }
 }
 
 impl Pane {
@@ -308,13 +349,13 @@ impl App {
                 tabs: vec![Tab::new(start.to_path_buf())],
                 current: 0,
                 nodes: pane::<0>(&mut add),
-                made_for: (false, false),
+                made_for: Listing::Folder,
             },
             Pane {
                 tabs: Vec::new(),
                 current: 0,
                 nodes: pane::<1>(&mut add),
-                made_for: (false, false),
+                made_for: Listing::Folder,
             },
         ];
         let status = add(Added::Label(
@@ -524,21 +565,26 @@ impl App {
                 }
             }
             // A narrow pane is for names: the date goes first, then the size.
-            let mut columns = vec![Column::flex("Name")];
-            let (deep, inside) = self.panes[index].made_for;
-            if inside {
-                columns.push(Column::flex("Line"));
-            }
-            if deep && (!inside || pane_width >= em * 34) {
-                columns.push(Column::flex("Folder").muted());
-            }
+            let listing = self.panes[index].made_for;
+            let inside = listing == Listing::Inside;
+            let deep = listing != Listing::Folder;
             let more = em * (i32::from(deep) * 12 + i32::from(inside) * 24);
-            if pane_width >= em * 22 + more {
-                columns.push(Column::new("Size", em * 5).align_end().muted());
-            }
-            if pane_width >= em * 34 + more {
-                columns.push(Column::new("Modified", em * 10).align_end().muted());
-            }
+            let columns = listing.columns().into_iter().filter_map(|(name, key)| {
+                let (room, column) = match (key, name) {
+                    (Some(Key::Name), _) | (None, "Line") => (0, Column::flex(name)),
+                    (None, _) => (i32::from(inside) * em * 34, Column::flex(name).muted()),
+                    (Some(Key::Size), _) => {
+                        let column = Column::new(name, em * 5).align_end().muted();
+                        (em * 22 + more, column)
+                    }
+                    (Some(Key::Modified), _) => {
+                        let column = Column::new(name, em * 10).align_end().muted();
+                        (em * 34 + more, column)
+                    }
+                };
+                (pane_width >= room).then_some(column)
+            });
+            let columns = columns.collect();
             if let Some(table) = self.ui.widget_mut::<Table<Message>>(nodes.table) {
                 *table = table_of(index, columns)
                     .with_style(style)
@@ -562,12 +608,12 @@ impl App {
         let current = pane.current;
         let tab = &pane.tabs[current];
         // What was found is in many folders, and there is a column for which.
-        let (deep, inside) = (tab.deep, tab.deep && tab.inside);
-        if pane.made_for != (deep, inside) {
+        let listing = Listing::of(tab);
+        if pane.made_for != listing {
             if let Some(input) = self.ui.widget_mut::<TextInput<Message>>(nodes.filter) {
-                *input = filter_of(index, deep, inside);
+                *input = filter_of(index, listing);
             }
-            self.panes[index].made_for = (deep, inside);
+            self.panes[index].made_for = listing;
             self.lay_out();
             return;
         }
@@ -578,7 +624,7 @@ impl App {
         }
         self.ui.set_enabled(nodes.back, tab.can_go_back());
         self.ui.set_enabled(nodes.forward, tab.can_go_forward());
-        self.ui.set_enabled(nodes.up, tab.dir.parent().is_some());
+        self.ui.set_enabled(nodes.up, tab.above().is_some());
         let steps = steps(&tab.dir, places::home().as_deref());
         if let Some(crumbs) = self.ui.widget_mut::<Crumbs<Message>>(nodes.crumbs) {
             crumbs.set_steps(steps.into_iter().map(|(name, _)| name).collect());
@@ -595,9 +641,11 @@ impl App {
         let nothing = if !tab.shown.is_empty() || tab.is_loading() {
             String::new()
         } else if !tab.view.filter.is_empty() {
-            let said = if !tab.deep {
+            let said = if listing == Listing::Trash {
+                "No such name in the trash"
+            } else if !tab.deep {
                 "No such name here (Ctrl+Shift+F looks below)"
-            } else if inside {
+            } else if tab.inside {
                 "No file here or below has that in it"
             } else {
                 "No such name here or below"
@@ -610,6 +658,8 @@ impl App {
             format!("{said}{hint}")
         } else if hidden > 0 {
             format!("Nothing but {hidden} hidden here (Ctrl+H shows them)")
+        } else if listing == Listing::Trash {
+            "The trash is empty".into()
         } else {
             "This folder is empty".into()
         };
@@ -633,11 +683,11 @@ impl App {
         }
         if let Some(table) = self.ui.widget_mut::<Table<Message>>(nodes.table) {
             let shown = || tab.shown.iter().map(|&i| &tab.entries[i]);
-            table.set_rows(shown().map(|entry| cells(entry, deep, inside)));
+            table.set_rows(shown().map(|entry| cells(entry, listing)));
             table.set_icons(shown().map(icons::of));
             table.set_tiles(tab.view.grid.then(|| Size::new(em * 7, em * 7)));
-            let mut keys = keys(deep, inside).into_iter();
-            let column = keys.position(|key| key == Some(tab.view.key));
+            let mut columns = listing.columns().into_iter();
+            let column = columns.position(|(_, key)| key == Some(tab.view.key));
             let order = if tab.view.descending {
                 SortOrder::Descending
             } else {
@@ -749,9 +799,10 @@ impl App {
         let marked: Vec<_> = tab.marked.iter().filter_map(|&r| tab.entry(r)).collect();
         match marked[..] {
             [] => {}
-            // For what was found, the way to it.
+            // For what was found, the way to it; in the trash, where it was.
             [one] => {
-                let name = folder::printable(&one.name.to_string_lossy());
+                let way = one.was.as_deref().unwrap_or(Path::new(&one.name));
+                let name = folder::printable(&way.to_string_lossy());
                 said += &format!("  ·  {name}");
             }
             _ => said += &format!("  ·  {} selected", marked.len()),
@@ -1014,9 +1065,8 @@ impl App {
             Message::Open(index, row) => self.open(index, row),
             Message::Header(index, column) => {
                 self.active = index;
-                let (deep, inside) = self.panes[index].made_for;
-                let keys = keys(deep, inside);
-                if let Some(&Some(key)) = keys.get(column) {
+                let columns = self.panes[index].made_for.columns();
+                if let Some(&(_, Some(key))) = columns.get(column) {
                     self.run(Command::Sort(key));
                 }
             }
@@ -1173,7 +1223,7 @@ impl App {
                 self.show(self.active);
                 self.run(Command::Filter);
             }
-            Command::InFolder => pane.tab().show_in_folder(),
+            Command::InFolder if !trash::is(&pane.tab().dir) => pane.tab().show_in_folder(),
             Command::Path | Command::Filter => {
                 let id = if command == Command::Path {
                     nodes.path
@@ -1284,6 +1334,7 @@ fn steps(dir: &Path, home: Option<&Path>) -> Vec<(String, PathBuf)> {
     for at in dir.ancestors() {
         let name = match at.components().next_back() {
             _ if Some(at) == from_home => "Home".into(),
+            _ if trash::is(at) => "Trash".into(),
             // `C:\\` has two parts, and is one place.
             Some(Component::Prefix(_)) | None => continue,
             Some(Component::RootDir) => at.to_string_lossy().into_owned(),
@@ -1298,22 +1349,18 @@ fn steps(dir: &Path, home: Option<&Path>) -> Vec<(String, PathBuf)> {
     steps
 }
 
-/// What each column sorts by. A narrow pane has only the first of them.
-fn keys(deep: bool, inside: bool) -> Vec<Option<Key>> {
-    let mut keys = vec![Some(Key::Name)];
-    keys.extend(inside.then_some(None));
-    keys.extend(deep.then_some(None));
-    keys.extend([Some(Key::Size), Some(Key::Modified)]);
-    keys
-}
-
-fn cells(entry: &folder::Entry, deep: bool, inside: bool) -> Vec<String> {
+/// What is in each column. A narrow pane has only the first of them.
+fn cells(entry: &folder::Entry, listing: Listing) -> Vec<String> {
     let mut cells = vec![entry.label.clone()];
-    if inside {
+    if listing == Listing::Inside {
         cells.push(entry.line.clone().unwrap_or_default());
     }
-    if deep {
-        let way = Path::new(&entry.name).parent().unwrap_or(Path::new(""));
+    if listing != Listing::Folder {
+        let way = match listing {
+            Listing::Trash => entry.was.as_deref(),
+            _ => Some(Path::new(&entry.name)),
+        };
+        let way = way.and_then(Path::parent).unwrap_or(Path::new(""));
         cells.push(folder::printable(&way.to_string_lossy()));
     }
     cells.push(entry.size.map(folder::size).unwrap_or_default());
@@ -1322,11 +1369,11 @@ fn cells(entry: &folder::Entry, deep: bool, inside: bool) -> Vec<String> {
 }
 
 /// The field for a name, or for what to search for.
-fn filter_of(pane: usize, deep: bool, inside: bool) -> TextInput<Message> {
-    let what = match (deep, inside) {
-        (_, true) => "Search in files",
-        (true, _) => "Search below",
-        _ => "Filter",
+fn filter_of(pane: usize, listing: Listing) -> TextInput<Message> {
+    let what = match listing {
+        Listing::Inside => "Search in files",
+        Listing::Below => "Search below",
+        Listing::Folder | Listing::Trash => "Filter",
     };
     TextInput::new()
         .with_placeholder(what)
@@ -1363,7 +1410,7 @@ fn pane<const P: usize>(add: &mut impl FnMut(Added) -> NodeId) -> Nodes {
         path: add(Added::Input(
             TextInput::new().with_submit(Message::PathEntered(P)),
         )),
-        filter: add(Added::Input(filter_of(P, false, false))),
+        filter: add(Added::Input(filter_of(P, Listing::Folder))),
         grid: add(button(&icons::GRID, Message::Grid(P))),
         menu: add(button(&icons::MENU, Message::Main(P))),
         table: add(Added::Table(table_of(P, Vec::new()))),
