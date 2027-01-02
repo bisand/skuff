@@ -35,6 +35,8 @@ pub(super) enum Asking {
     Taken(Question),
     Delete(Vec<PathBuf>),
     With(Vec<PathBuf>, Vec<Program>),
+    /// The one of the drive with this id, and what it is called.
+    Passphrase(String, String),
     Quit,
 }
 
@@ -570,6 +572,8 @@ impl App {
         let split = self.is_split();
         let undo = !self.undo.is_empty();
         let view = self.panes[index].tab().view.clone();
+        let dir = self.panes[index].tab().dir.clone();
+        self.to_eject = self.plugged_at(&dir);
         let anchor = self.panes[index].nodes.menu;
         let Some(bounds) = self.ui.bounds(anchor) else {
             return;
@@ -580,7 +584,7 @@ impl App {
         } else {
             "Ctrl+H"
         };
-        let rows = [
+        let mut rows = vec![
             Some(("New folder…", "Cmd+Shift+N", true, Command::NewFolder)),
             Some(("New tab", "Cmd+T", true, Command::NewTab)),
             Some((
@@ -605,6 +609,10 @@ impl App {
             Some(("Read again", "F5", true, Command::Again)),
             Some(("Quit", "Cmd+Q", true, Command::Quit)),
         ];
+        if self.to_eject.is_some() {
+            let last = rows.len() - 1;
+            rows.insert(last, Some(("Eject the drive", "", true, Command::Eject)));
+        }
         self.show_menu(anchor, bounds, &rows, |item, command| {
             item.checked(match command {
                 Command::Grid => view.grid,
@@ -616,7 +624,7 @@ impl App {
         });
     }
 
-    fn show_menu(
+    pub(super) fn show_menu(
         &mut self,
         anchor: NodeId,
         at: Rect,
@@ -649,7 +657,7 @@ impl App {
 
     // ------------------------------------------------------------- the dialogs
 
-    fn ask(&mut self, asking: Asking) {
+    pub(super) fn ask(&mut self, asking: Asking) {
         self.let_go();
         let (lines, buttons) = said(&asking);
         // What is in each field, and what one is for.
@@ -659,8 +667,10 @@ impl App {
             Asking::RenameAll(_) => ["Find", "Replace with"]
                 .map(|what| (String::new(), what))
                 .into(),
+            Asking::Passphrase(..) => vec![(String::new(), "")],
             _ => Vec::new(),
         };
+        let hidden = matches!(asking, Asking::Passphrase(..));
         let ui = &mut self.ui;
         let nowhere = Rect::new(0, 0, 0, 0);
         let scene = ui.push_scene(128);
@@ -697,7 +707,9 @@ impl App {
         let mut typed = None;
         let mut inputs = Vec::new();
         for (text, what) in fields {
-            let input = TextInput::new().with_placeholder(what);
+            let input = TextInput::new()
+                .with_placeholder(what)
+                .with_password(hidden);
             let input = input.with_submit(Message::Choice(Choice::Yes));
             let id = ui.add(scene, input, nowhere).expect(HERE);
             inputs.push(id);
@@ -896,6 +908,7 @@ impl App {
                 return;
             }
         } else if choice == Choice::Yes
+            && !matches!(dialog.asking, Asking::Passphrase(..))
             && let Some(name) = &typed
             && let Err(why) = check(name)
         {
@@ -946,6 +959,7 @@ impl App {
                 }
             }
             (Asking::Delete(paths), _) => self.start(Work::Delete(paths)),
+            (Asking::Passphrase(id, _), _) => self.open_drive(id, typed),
             (Asking::Quit, _) => {
                 self.stop_jobs();
                 self.quit = true;
@@ -1027,6 +1041,10 @@ fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
                 paths => format!("Open {} with", count(paths.len())),
             }],
             vec![cancel, ("Open", Choice::Yes, yes)],
+        ),
+        Asking::Passphrase(_, name) => (
+            vec![format!("The passphrase for “{}”", short(name))],
+            vec![cancel, ("Unlock", Choice::Yes, yes)],
         ),
         Asking::Quit => (
             vec![

@@ -26,6 +26,24 @@ impl Hand {
             tell.send(format!("opened {}{with}", names.join(" ")))
                 .unwrap();
         };
+        // Nor are the drives of whoever runs it.
+        hand.app.plugged = channel().1;
+        hand.app.drives.clear();
+        hand.app.look_for_places();
+        hand.app.drive_work = |task, tell| {
+            let done = match task {
+                plug::Task::Open(id, _) if id == "broken" => plug::Done::Failed("no".into()),
+                plug::Task::Open(id, Some(word)) if word != "o/pen" => {
+                    plug::Done::Failed(format!("{id}: wrong passphrase"))
+                }
+                plug::Task::Open(id, _) => {
+                    let dir = PathBuf::from(&id).join("one");
+                    plug::Done::Opened(id, dir)
+                }
+                plug::Task::Eject(_) => plug::Done::Out,
+            };
+            tell.send(done).unwrap();
+        };
         hand.app.finder = |_| {
             let one = |(name, fits): (&str, _)| Program {
                 name: name.into(),
@@ -596,6 +614,97 @@ fn the_side_bar_s_headings_go_nowhere_and_its_places_do() {
     assert_eq!(hand.dir().parent(), None);
 }
 
+impl Hand {
+    /// The middle of the row at the side with this name.
+    fn place(&self, name: &str) -> Point {
+        let at = self.app.places.iter().position(|p| p.label == name);
+        let row = self
+            .app
+            .rows
+            .iter()
+            .position(|&row| row.is_some() && row == at);
+        let list = self.app.ui.bounds(self.app.sidebar).unwrap();
+        let sidebar: &List<Message> = self.app.ui.widget(self.app.sidebar).unwrap();
+        let tall = sidebar.row_height(self.app.ui.theme());
+        Point::new(list.x + 40, list.y + tall * row.unwrap() as i32 + tall / 2)
+    }
+
+    fn plug(&mut self, drives: &[(&str, &str, bool, Option<PathBuf>)]) {
+        let (tell, plugged) = channel();
+        self.app.plugged = plugged;
+        let drives = drives.iter().map(|(id, name, locked, dir)| Drive {
+            id: (*id).into(),
+            name: (*name).into(),
+            locked: *locked,
+            dir: dir.clone(),
+        });
+        tell.send(drives.collect()).unwrap();
+        self.give(&[]);
+    }
+}
+
+#[test]
+fn a_drive_is_opened_when_it_is_gone_to_and_left_when_it_goes() {
+    let scratch = Scratch::new("drive");
+    let mut hand = Hand::at(&scratch);
+    let id = scratch.0.to_str().unwrap();
+    let said = |hand: &Hand| hand.app.notice.clone().map(|(_, said)| said);
+    hand.plug(&[(id, "STICK", false, None), ("broken", "BAD", false, None)]);
+    assert_eq!(
+        hand.dir(),
+        scratch.0,
+        "nothing is opened by being plugged in"
+    );
+    hand.click(hand.place("BAD"));
+    assert_eq!(said(&hand).unwrap(), "The drive: no");
+    assert_eq!(hand.dir(), scratch.0);
+    hand.click(hand.place("STICK"));
+    assert_eq!(hand.dir(), scratch.0.join("one"));
+    assert_eq!(hand.rows(), ["deep"]);
+
+    // Ejected by the secondary button, and by the menu when it is gone into.
+    hand.plug(&[(id, "STICK", false, Some(scratch.0.join("one")))]);
+    let at = hand.place("STICK");
+    let press = |state| InputEvent::PointerButton {
+        button: PointerButton::Right,
+        state,
+        position: at,
+        modifiers: Modifiers::NONE,
+    };
+    hand.give(&[press(ElementState::Down), press(ElementState::Up)]);
+    assert_eq!(hand.app.menu, [Some(Command::Eject)]);
+    hand.app.on_menu(MenuEvent::Picked(0));
+    hand.give(&[]);
+    assert_eq!(said(&hand).unwrap(), "The drive can be taken out now");
+    hand.app.open_main_menu(0);
+    assert!(hand.app.menu.contains(&Some(Command::Eject)));
+    hand.app.on_menu(MenuEvent::Dismissed);
+
+    hand.plug(&[]);
+    assert_eq!(Some(hand.dir()), places::home(), "not left in what is gone");
+    hand.app.open_main_menu(0);
+    assert!(!hand.app.menu.contains(&Some(Command::Eject)));
+}
+
+#[test]
+fn a_locked_drive_asks_for_its_passphrase_and_does_not_show_it() {
+    let scratch = Scratch::new("locked");
+    let mut hand = Hand::at(&scratch);
+    let id = scratch.0.to_str().unwrap();
+    hand.plug(&[(id, "SAFE", true, None)]);
+    for (word, opened) in [("wrong", false), ("o/pen", true)] {
+        hand.click(hand.place("SAFE"));
+        let input = hand.app.dialog.as_ref().unwrap().inputs[0];
+        let typed: Vec<_> = word.chars().map(|ch| InputEvent::Text { ch }).collect();
+        hand.give(&typed);
+        let field: &TextInput<Message> = hand.app.ui.widget(input).unwrap();
+        assert_eq!(field.text(), word);
+        hand.key(KeyCode::Enter, Modifiers::NONE);
+        assert!(hand.app.dialog.is_none());
+        assert_eq!(hand.dir() == scratch.0.join("one"), opened);
+    }
+}
+
 // — opening —
 
 #[test]
@@ -809,6 +918,8 @@ fn the_keys_and_the_drive_say_whether_it_is_copied() {
         dir: scratch.0.join("two"),
         icon: &icons::DRIVE,
         drive: true,
+        plugged: None,
+        locked: false,
         free: None,
     });
     hand.app.show_places();

@@ -53,6 +53,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "alpymist-dbus"
+version = "0.8.0"
+source = "git+https://github.com/bisand/alpymist#534e274bdcaed087206b64cd8e6bc7bff6714d86"
+
+[[package]]
 name = "alpymist-theme"
 version = "0.8.0"
 source = "git+https://github.com/bisand/alpymist#534e274bdcaed087206b64cd8e6bc7bff6714d86"
@@ -1851,9 +1856,10 @@ dependencies = [
 
 [[package]]
 name = "skuff"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alpymist-core",
+ "alpymist-dbus",
  "alpymist-theme",
  "arboard",
  "chrono",

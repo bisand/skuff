@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use denise::icon::Icon;
 
+use crate::drives::Drive;
 use crate::icons;
 
 pub struct Place {
@@ -15,6 +16,11 @@ pub struct Place {
     pub drive: bool,
     /// Bytes left on a drive, once it has said: see [`measure`].
     pub free: Option<u64>,
+    /// What udisks2 knows it by, if it can be taken out. Until it is open it
+    /// has no `dir`.
+    pub plugged: Option<String>,
+    /// Whether it takes a passphrase to open.
+    pub locked: bool,
 }
 
 impl Place {
@@ -25,6 +31,8 @@ impl Place {
             icon,
             drive: false,
             free: None,
+            plugged: None,
+            locked: false,
         }
     }
 
@@ -68,8 +76,9 @@ pub fn home() -> Option<PathBuf> {
     std::env::home_dir().filter(|dir| dir.is_absolute())
 }
 
-/// What there is on this machine now. Folders that are not there are left out.
-pub fn all() -> Vec<Place> {
+/// What there is on this machine now, and the drives `plugged` in to it.
+/// Folders that are not there are left out.
+pub fn all(plugged: &[Drive]) -> Vec<Place> {
     let mut places = Vec::new();
     if let Some(home) = home() {
         let named = user_dirs(&home);
@@ -77,6 +86,17 @@ pub fn all() -> Vec<Place> {
         places.extend(named.into_iter().filter(|p| p.dir.is_dir()));
     }
     places.extend(drives());
+    for drive in plugged {
+        let open = |p: &Place| p.drive && Some(&p.dir) == drive.dir.as_ref();
+        let at = places.iter().position(open).unwrap_or_else(|| {
+            let dir = drive.dir.clone().unwrap_or_default();
+            places.push(Place::drive(drive.name.clone(), dir));
+            places.len() - 1
+        });
+        places[at].label.clone_from(&drive.name);
+        places[at].plugged = Some(drive.id.clone());
+        places[at].locked = drive.locked;
+    }
     places
 }
 
@@ -151,6 +171,7 @@ fn drives() -> Vec<Place> {
         };
         let mut here: Vec<Place> = found
             .flatten()
+            .filter(|e| is_mounted(&e.path()))
             // The system's own disk is in /Volumes too, as a link to the root.
             .filter(|e| e.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|e| {
@@ -164,6 +185,30 @@ fn drives() -> Vec<Place> {
         places.extend(here);
     }
     places
+}
+
+/// Alpine keeps folders in /media for drives that are not there. They are not
+/// looked at themselves: a share that has gone away may never answer.
+#[cfg(target_os = "linux")]
+fn is_mounted(dir: &Path) -> bool {
+    std::fs::read_to_string("/proc/self/mountinfo").is_ok_and(|all| mounted_in(&all, dir))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn is_mounted(_: &Path) -> bool {
+    true
+}
+
+/// Whether a line of `mountinfo` has `dir` in its fifth field, where a space
+/// and what else would end it are written as `\040`.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn mounted_in(all: &str, dir: &Path) -> bool {
+    let dir = dir.to_string_lossy();
+    let mut dir = dir.replace('\\', "\\134");
+    for (plain, written) in [(' ', "\\040"), ('\t', "\\011"), ('\n', "\\012")] {
+        dir = dir.replace(plain, written);
+    }
+    all.lines().any(|line| line.split(' ').nth(4) == Some(&dir))
 }
 
 #[cfg(all(test, unix))]
@@ -181,6 +226,30 @@ mod tests {
         assert_eq!(dir("VIDEOS"), Some("/home/ola/".into()));
         assert_eq!(dir("PICTURES"), None, "neither absolute nor from home");
         assert_eq!(dir("DESKTOP"), None);
+    }
+
+    #[test]
+    fn a_folder_for_a_drive_that_is_not_there_is_not_a_drive() {
+        let all = "31 1 254:2 / / rw,relatime - ext4 /dev/vda2 rw\n\
+                   90 31 8:1 / /media/Mine\\040bøker rw,nosuid - vfat /dev/sda1 rw\n";
+        assert!(mounted_in(all, Path::new("/media/Mine bøker")));
+        assert!(!mounted_in(all, Path::new("/media/Mine")));
+        assert!(!mounted_in(all, Path::new("/media/cdrom")));
+    }
+
+    #[test]
+    fn a_drive_that_is_open_is_listed_once_and_each_that_is_not_as_well() {
+        let drive = |id: &str, dir: Option<&str>| Drive {
+            id: id.into(),
+            name: id.into(),
+            dir: dir.map(Into::into),
+            locked: false,
+        };
+        let plugged = [drive("open", Some("/")), drive("a", None), drive("b", None)];
+        let places = all(&plugged);
+        let found = places.iter().filter_map(|p| p.plugged.as_deref());
+        assert_eq!(found.collect::<Vec<_>>(), ["open", "a", "b"]);
+        assert_eq!(places.iter().filter(|p| p.dir == Path::new("/")).count(), 1);
     }
 
     #[test]

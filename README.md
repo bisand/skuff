@@ -8,6 +8,9 @@ macOS and Windows, or straight on the screen of a Linux machine with no desktop.
 
 - Tabs, two panes side by side (<kbd>F3</kbd>), and a list or a grid (<kbd>Ctrl</kbd>+<kbd>G</kbd>)
 - A side bar with your folders and drives, and the room left on each
+- On Linux, drives that are plugged in are opened when you go to them, encrypted
+  ones after asking for the passphrase, and ejected from the menu. udisks2 does
+  it, so that has to be installed
 - Type to filter; sort by name, size or date
 - Search the folders below by name (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>),
   or by what is in the files (the same again), with the first line that has it.
@@ -58,10 +61,11 @@ xdg-mime default skuff.desktop inode/directory
 On a text console, as root or in the `video` and `input` groups:
 
 ```sh
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
 cargo build --release --no-default-features --features console --target aarch64-unknown-linux-musl
 ```
 
-That is one static file. While it runs, another console cannot be switched to.
+That is one static file, which any machine can make: the linker comes with Rust. While it runs, another console cannot be switched to.
 An account in `input` can read every key typed on the machine, so think before
 adding one.
 
@@ -94,6 +98,10 @@ adding one.
 - The trash is the one other file browsers use on Linux. On macOS only for the
   start-up disk, and without Finder's *Put Back*. On Windows it is the recycle
   bin, where a folder's size is not shown, and a stick has none
+- On Linux the machine's own disks are at the side only once something has
+  mounted them, and there are no phones and no network places
+- Another program's *Show in folder* does not open Skuff where the desktop has
+  a file browser that listens for it
 - On Windows links are not copied
 - Copies keep permissions and times, but not extended attributes
 - The room left on a drive is not shown on Windows
@@ -118,6 +126,7 @@ adding one.
 | `src/programs.rs` | Which programs there are to open a file with |
 | `src/trash.rs` | The trash |
 | `src/places.rs` | The side bar |
+| `src/drives.rs` | Drives that are plugged in: opening and ejecting them |
 | `src/crumbs.rs` | The path bar |
 | `src/icons.rs` | Every icon, and which file gets which |
 | `src/app.rs` | The browser; it does not know what it is drawn on |
@@ -127,7 +136,7 @@ adding one.
 | `src/app/look.rs` | The preview over the list |
 | `src/window.rs`, `src/console.rs` | The two ways of showing it |
 
-`alpymist-theme` comes from Alpymist's own repository, and has to be on the same
-DeniseUI as Skuff is.
+`alpymist-theme`, `alpymist-core` and `alpymist-dbus` come from Alpymist's own
+repository. The first has to be on the same DeniseUI as Skuff is.
 
 MIT or Apache-2.0.

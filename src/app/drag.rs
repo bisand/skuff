@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "window")]
 use denise::{BufferAge, Frame, PixelFormat};
 use denise::{ElementState, InputEvent, KeyCode, Modifiers, Point, PointerButton, Rect, Size};
-use denise_ui::widgets::{Label, List, Panel, Table};
+use denise_ui::widgets::{Label, Panel, Table};
 use denise_ui::{NodeId, Offer};
 
 use super::files::{short, these};
@@ -171,7 +171,7 @@ impl App {
         self.panes[pane].nodes.table
     }
 
-    fn is_over(&self, id: NodeId, at: Point) -> bool {
+    pub(super) fn is_over(&self, id: NodeId, at: Point) -> bool {
         self.ui.visible(id) && self.ui.bounds(id).is_some_and(|b| b.contains(at))
     }
 
@@ -304,11 +304,9 @@ impl App {
     /// of; a step of the way to it; or a place at the side.
     fn folder_at(&self, at: Point, held: &[PathBuf]) -> Option<PathBuf> {
         if self.is_over(self.side, at) {
-            let list = self.ui.widget::<List<Message>>(self.sidebar)?;
-            let down = at.y - self.ui.bounds(self.sidebar)?.y;
-            let row = usize::try_from(down / list.row_height(self.ui.theme())).ok()?;
-            let place = self.rows.get(row).copied().flatten()?;
-            return Some(self.places.get(place)?.dir.clone());
+            let dir = &self.places.get(self.place_at(at)?)?.dir;
+            // Nothing can be put on a drive before it is open.
+            return (!dir.as_os_str().is_empty()).then(|| dir.clone());
         }
         let pane = (0..self.panes.len()).find(|&pane| {
             let nodes = self.panes[pane].nodes;
@@ -332,9 +330,10 @@ impl App {
     /// The drive at the side that `path` is on, so that nothing that may not
     /// answer has to be asked. One that is not there is taken for the system's:
     /// then it is moved, which works as well and only takes longer.
-    fn drive_of(&self, path: &Path) -> Option<&Path> {
+    pub(super) fn drive_of(&self, path: &Path) -> Option<&Path> {
         let drives = self.places.iter().filter(|place| place.drive);
-        let on = drives.filter(|place| path.starts_with(&place.dir));
+        let open = drives.filter(|place| !place.dir.as_os_str().is_empty());
+        let on = open.filter(|place| path.starts_with(&place.dir));
         on.map(|place| &*place.dir)
             .max_by_key(|dir| dir.components().count())
     }

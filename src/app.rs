@@ -4,6 +4,7 @@
 //! has the two ways of showing it.
 
 mod drag;
+mod drives;
 mod files;
 mod look;
 mod rename;
@@ -27,6 +28,7 @@ use denise_ui::{NodeId, TabEvent, Tabs, Ui};
 use crate::archive;
 use crate::clipboard::{Clip, Clipboard};
 use crate::crumbs::Crumbs;
+use crate::drives::{self as plug, Drive};
 use crate::folder::{self, Key};
 use crate::icons;
 use crate::opener;
@@ -98,6 +100,7 @@ enum Command {
     Trash,
     Delete,
     Undo,
+    Eject,
 }
 
 /// The command for a key, if it is one. `in_text` is whether the key is being
@@ -215,6 +218,17 @@ pub struct App {
     rows: Vec<Option<usize>>,
     /// What the drives say of the room they have left.
     room: Receiver<(PathBuf, u64)>,
+    /// The drives plugged in, and who says when that changes.
+    drives: Vec<Drive>,
+    plugged: Receiver<Vec<Drive>>,
+    /// What opens and ejects them, what it says of it, and how many it is at.
+    drive_work: fn(plug::Task, Sender<plug::Done>),
+    drive_done: (Sender<plug::Done>, Receiver<plug::Done>),
+    at_drives: usize,
+    /// The drive being opened, and the pane and folder it was asked from.
+    opening: Option<(String, usize, PathBuf)>,
+    /// What `Eject` in the open menu is about.
+    to_eject: Option<String>,
     /// What opens files, and what it says of those it could not.
     opener: fn(Vec<PathBuf>, Option<Program>, Sender<String>),
     unopened: (Sender<String>, Receiver<String>),
@@ -329,6 +343,13 @@ impl App {
             places: Vec::new(),
             rows: Vec::new(),
             room: channel().1,
+            drives: Vec::new(),
+            plugged: plug::watch(),
+            drive_work: plug::start,
+            drive_done: channel(),
+            at_drives: 0,
+            opening: None,
+            to_eject: None,
             opener: opener::open,
             unopened: channel(),
             finder: programs::find,
@@ -376,13 +397,14 @@ impl App {
         &self.title
     }
 
-    /// Whether a folder or a file is still being read, programs looked for, or
-    /// the clipboard asked.
+    /// Whether a folder or a file is still being read, programs looked for, the
+    /// clipboard asked, or a drive opened or ejected.
     pub fn is_loading(&self) -> bool {
         let mut tabs = self.panes.iter().flat_map(|p| &p.tabs);
         self.is_looking()
             || self.offer.is_some()
             || self.pasting.is_some()
+            || self.at_drives > 0
             || tabs.any(Tab::is_loading)
     }
 
@@ -647,7 +669,7 @@ impl App {
 
     /// Reads the places anew, and asks the drives how full they are.
     fn look_for_places(&mut self) {
-        self.places = places::all();
+        self.places = places::all(&self.drives);
         self.room = places::measure(&self.places);
         self.show_places();
     }
@@ -662,7 +684,11 @@ impl App {
                     items.push(ListItem::new(heading).disabled());
                     self.rows.push(None);
                 }
-                let free = place.free.map(|n| format!("{} free", folder::size(n)));
+                let free = match place.free {
+                    Some(n) => Some(format!("{} free", folder::size(n))),
+                    None if place.locked => Some("Locked".into()),
+                    None => None,
+                };
                 let item = ListItem::new(place.label.clone()).with_leading_icon(place.icon);
                 items.push(item.with_trailing(free.unwrap_or_default()));
                 self.rows.push(Some(at));
@@ -834,7 +860,11 @@ impl App {
                     ..
                 } => {
                     self.pass(event, now_ms);
-                    self.clicked_list(position, button == PointerButton::Right);
+                    let secondary = button == PointerButton::Right;
+                    self.clicked_list(position, secondary);
+                    if secondary && self.is_over(self.side, position) {
+                        self.open_drive_menu(position);
+                    }
                 }
                 _ => self.pass(event, now_ms),
             }
@@ -870,6 +900,7 @@ impl App {
         self.follow(now_ms);
         self.hear_offer();
         self.hear_clipboard();
+        self.hear_drives();
         let mut told = false;
         for (dir, free) in self.room.try_iter() {
             for place in self.places.iter_mut().filter(|p| p.dir == dir) {
@@ -967,10 +998,8 @@ impl App {
         match message {
             Message::Place(at) => {
                 let place = self.rows.get(at).copied().flatten();
-                if let Some(place) = place.and_then(|at| self.places.get(at)) {
-                    let dir = place.dir.clone();
-                    self.panes[self.active].tab().go(dir);
-                    self.focus_table();
+                if let Some(place) = place {
+                    self.go_to_place(place);
                 }
             }
             Message::Tab(index, event) => self.on_tab(index, event),
@@ -1226,6 +1255,7 @@ impl App {
                 }
             }
             Command::Look => self.look(),
+            Command::Eject => self.eject(),
             command => self.run_on_files(command),
         }
         self.show_status();

@@ -9,6 +9,7 @@ mod clipboard;
 #[cfg(all(feature = "console", target_os = "linux"))]
 mod console;
 mod crumbs;
+mod drives;
 mod folder;
 mod icons;
 mod opener;
@@ -70,6 +71,10 @@ Shows FOLDER, or the home folder.
   Ctrl+Shift+N          new folder
   Delete                to the trash; with Shift, for good, after asking
   Ctrl+Z                take back the last thing done
+
+  Drives that are plugged in are at the side on Linux, where udisks2 is. Going
+  to one opens it; “Eject”, in the menu and on the secondary button, lets
+  go of it so that it can be taken out.
 
   --snapshot FILE.ppm   draw one picture of it and leave";
 
