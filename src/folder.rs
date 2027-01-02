@@ -36,9 +36,6 @@ pub fn is_fixed(dir: &Path) -> bool {
 
 /// Reads `dir`, in no particular order.
 pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
-    if crate::trash::is(dir) {
-        return crate::trash::list();
-    }
     if let Some((archive, inside)) = crate::archive::split(dir) {
         return crate::archive::read(&archive, &inside);
     }

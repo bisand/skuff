@@ -67,12 +67,12 @@ fn own() -> io::Result<PathBuf> {
 #[cfg(unix)]
 pub mod shown;
 #[cfg(unix)]
-pub use shown::{forget, is_files, list, origin};
+pub use shown::{forget, is_files, is_shown, list, origin, still, unlock};
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{forget, is_files, list, origin, put};
+pub use windows::{forget, is_files, is_shown, list, origin, put, still, unlock};
 
 /// The path with no link in it but what it names, which must not be the trash
 /// at `own`: a trash cannot go in itself, nor can what is in it already.
@@ -212,10 +212,11 @@ fn parts(trash: &Path) -> Option<(PathBuf, PathBuf)> {
 fn on(top: &Path, id: u32) -> impl Iterator<Item = PathBuf> {
     use std::os::unix::fs::MetadataExt as _;
     // One everybody shares counts only if it is a real folder where nobody can
-    // take away what is another's: the specification's own two checks.
+    // take away what is another's: the specification's own two checks. But
+    // whose it is can, so it has to be the system's or this account's.
     let shared = top.join(".Trash");
-    let safe =
-        std::fs::symlink_metadata(&shared).is_ok_and(|m| m.is_dir() && m.mode() & 0o1000 != 0);
+    let safe = std::fs::symlink_metadata(&shared)
+        .is_ok_and(|m| m.is_dir() && m.mode() & 0o1000 != 0 && [0, id].contains(&m.uid()));
     let shared = safe.then(|| shared.join(id.to_string()));
     shared.into_iter().chain([top.join(format!(".Trash-{id}"))])
 }

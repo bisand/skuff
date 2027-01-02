@@ -328,7 +328,8 @@ fn moving_to_another_disk_takes_away_only_what_arrived() {
             .contains(&format!("\nPath=skuff-{}/x%20y\n", std::process::id()))
     );
     // Where it is found when the trash is looked in.
-    let all = trash::list().unwrap();
+    let (all, silent) = trash::list().unwrap();
+    assert_eq!(silent, 0);
     let found = all.iter().find(|entry| Path::new(&entry.name) == at.at);
     assert_eq!(found.unwrap().was, Some(shm.join("x y")));
     let info = at.info.clone().unwrap();
@@ -468,7 +469,7 @@ fn names_can_go_round_and_are_all_given_or_given_back() {
 #[cfg(unix)]
 #[test]
 fn what_is_put_back_is_where_it_was_and_writes_over_nothing() {
-    use crate::trash::shown::tests::thrown_away;
+    use crate::trash::shown::tests::{as_listed, thrown_away};
 
     let scratch = Scratch::new("put-back");
     let notes = scratch.0.join(format!(
@@ -476,7 +477,7 @@ fn what_is_put_back_is_where_it_was_and_writes_over_nothing() {
         rustix::process::getuid().as_raw()
     ));
     let at = thrown_away(&scratch.0, "a", "gone/a");
-    let report = run(Work::PutBack(vec![at.clone()]), Answer::Stop);
+    let report = run(Work::PutBack(as_listed(&at)), Answer::Stop);
     assert_eq!(report.problem, None);
     assert_eq!(text(scratch.0.join("gone/a")), "a");
     assert_eq!(tree(&notes), [""; 0]);
@@ -486,16 +487,71 @@ fn what_is_put_back_is_where_it_was_and_writes_over_nothing() {
 
     // A name that is taken since.
     let at = thrown_away(&scratch.0, "b", "note.txt");
-    let report = run(Work::PutBack(vec![at.clone()]), Answer::Skip);
+    let report = run(Work::PutBack(as_listed(&at)), Answer::Skip);
     assert_eq!((report.problem, at.exists()), (None, true));
     assert_eq!(tree(&notes).len(), 1);
-    run(Work::PutBack(vec![at.clone()]), Answer::KeepBoth);
+    run(Work::PutBack(as_listed(&at)), Answer::KeepBoth);
     assert_eq!(text(scratch.0.join("note.txt")), "hello");
     assert_eq!(text(scratch.0.join("note 2.txt")), "b");
     assert_eq!(tree(&notes), [""; 0]);
 
     // And what is deleted from there leaves no note.
     let at = thrown_away(&scratch.0, "c", "c");
-    assert_eq!(run(Work::Delete(vec![at]), Answer::Stop).problem, None);
+    let then = as_listed(&at);
+    // Unless it is another of that name by now.
+    let at = thrown_away(&scratch.0, "c", "another/c");
+    let report = run(Work::Discard(then), Answer::Stop);
+    assert_eq!((report.problems, at.exists()), (1, true));
+    assert_eq!(
+        run(Work::Discard(as_listed(&at)), Answer::Stop).problem,
+        None
+    );
+    assert!(!at.exists());
     assert_eq!(tree(&notes), [""; 0]);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_nobody_may_write_in_is_deleted_from_the_trash_and_what_it_links_to_is_not() {
+    use crate::trash::shown::tests::{as_listed, thrown_away};
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let scratch = Scratch::new("locked");
+    let (out, at) = (scratch.0.join("out"), thrown_away(&scratch.0, "mod", "mod"));
+    let mode = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join("mine"), "mine").unwrap();
+    fs::remove_file(&at).unwrap();
+    fs::create_dir_all(at.join("box")).unwrap();
+    fs::write(at.join("box/a"), "").unwrap();
+    symlink(&out, at.join("box/link")).unwrap();
+    for dir in [&at.join("box"), &at, &out] {
+        mode(dir, 0o555);
+    }
+    let report = run(Work::Discard(as_listed(&at)), Answer::Stop);
+    assert_eq!((report.problem, at.exists()), (None, false));
+    assert_eq!(text(out.join("mine")), "mine");
+    assert_eq!(
+        fs::metadata(&out).unwrap().permissions().mode() & 0o777,
+        0o555
+    );
+    mode(&out, 0o755);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_out_of_the_trash_has_the_name_it_had() {
+    let scratch = Scratch::new("copy-out");
+    let at = crate::trash::shown::tests::thrown_away(&scratch.0, "b.txt.2", "one/b.txt");
+    let (from, to) = (vec![at], scratch.0.join("two"));
+    run(
+        Work::Copy {
+            from,
+            to: to.clone(),
+        },
+        Answer::Stop,
+    );
+    assert_eq!(text(to.join("b.txt")), "b.txt.2");
 }

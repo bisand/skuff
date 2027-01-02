@@ -1,7 +1,7 @@
 [package]
 name = "skuff"
 description = "A file browser drawn with DeniseUI: in a window on Linux, macOS and Windows, or on a Linux screen with no desktop."
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"

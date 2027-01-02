@@ -15,7 +15,7 @@ use super::rename::Renaming;
 use super::{App, Command, Message};
 use crate::archive;
 use crate::clipboard::Clip;
-use crate::folder::{self, Key, name_of};
+use crate::folder::{self, Entry, Key, name_of};
 use crate::ops::{self, Answer, Job, News, Question, Report, Work};
 use crate::programs::Program;
 use crate::trash;
@@ -35,8 +35,9 @@ pub(super) enum Asking {
     RenameAll(Renaming),
     Taken(Question),
     Delete(Vec<PathBuf>),
-    /// All of these are all that is in the trash.
-    Empty(Vec<PathBuf>),
+    /// Of what is in the trash, some or all.
+    Discard(Vec<Entry>),
+    Empty(Vec<Entry>),
     With(Vec<PathBuf>, Vec<Program>),
     /// The one of the drive with this id, and what it is called.
     Passphrase(String, String),
@@ -250,6 +251,7 @@ impl App {
         let tab = self.panes[self.active].tab();
         let (dir, chosen) = (tab.dir.clone(), tab.chosen());
         let one = tab.selected_entry().map(|e| dir.join(&e.name));
+        let entries = tab.marked_entries().cloned().collect();
         let changes = !matches!(command, Command::Copy | Command::CopyOver | Command::Undo);
         if changes && archive::split(&dir).is_some() {
             let said = match command {
@@ -312,13 +314,13 @@ impl App {
                 });
             }
             Command::OpenWith if self.few_enough(&chosen) => self.look_for_programs(chosen),
-            Command::Trash if !in_trash => self.start(Work::Trash(chosen)),
-            Command::Trash | Command::Delete => self.ask(Asking::Delete(chosen)),
-            Command::InFolder if in_trash => self.start(Work::PutBack(chosen)),
+            Command::Trash | Command::Delete if in_trash => self.ask(Asking::Discard(entries)),
+            Command::Trash => self.start(Work::Trash(chosen)),
+            Command::Delete => self.ask(Asking::Delete(chosen)),
+            Command::InFolder if in_trash => self.start(Work::PutBack(entries)),
             Command::Empty if in_trash => {
                 // What is shown, and not what has come there since.
-                let all = self.panes[self.active].tab().entries.iter();
-                let all = all.map(|e| dir.join(&e.name)).collect();
+                let all = self.panes[self.active].tab().entries.clone();
                 self.ask(Asking::Empty(all));
             }
             Command::NewFolder => self.ask(Asking::NewFolder(dir)),
@@ -1008,7 +1010,8 @@ impl App {
                     self.open_files(files, Some(programs.swap_remove(at)));
                 }
             }
-            (Asking::Delete(paths) | Asking::Empty(paths), _) => self.start(Work::Delete(paths)),
+            (Asking::Delete(paths), _) => self.start(Work::Delete(paths)),
+            (Asking::Discard(all) | Asking::Empty(all), _) => self.start(Work::Discard(all)),
             (Asking::Passphrase(id, _), _) => self.open_drive(id, typed),
             (Asking::Quit, _) => {
                 self.stop_jobs();
@@ -1051,6 +1054,15 @@ pub(super) fn these(paths: &[PathBuf]) -> String {
 fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
     let (no, yes) = (Role::Base300, Role::Primary);
     let cancel = ("Cancel", Choice::No, no);
+    let delete = |what: String| {
+        (
+            vec![
+                format!("Delete {what} for good?"),
+                "This does not go to the trash, and cannot be undone.".into(),
+            ],
+            vec![cancel, ("Delete", Choice::Yes, Role::Error)],
+        )
+    };
     match asking {
         Asking::NewFolder(_) => (
             vec!["A new folder called".into(), String::new()],
@@ -1072,22 +1084,17 @@ fn said(asking: &Asking) -> (Vec<String>, Vec<(&'static str, Choice, Role)>) {
             ],
             vec![cancel, ("Rename", Choice::Yes, yes)],
         ),
-        Asking::Delete(paths) => {
-            let what = match &paths[..] {
-                [path] => format!("“{}”", short(&name_of(path))),
-                paths => count(paths.len()),
-            };
-            (
-                vec![
-                    format!("Delete {what} for good?"),
-                    "This does not go to the trash, and cannot be undone.".into(),
-                ],
-                vec![cancel, ("Delete", Choice::Yes, Role::Error)],
-            )
-        }
-        Asking::Empty(paths) => (
+        Asking::Delete(paths) => delete(match &paths[..] {
+            [path] => format!("“{}”", short(&name_of(path))),
+            paths => count(paths.len()),
+        }),
+        Asking::Discard(all) => delete(match &all[..] {
+            [one] => format!("“{}”", short(&one.label)),
+            all => count(all.len()),
+        }),
+        Asking::Empty(all) => (
             vec![
-                format!("Empty the trash, with {} in it?", count(paths.len())),
+                format!("Empty the trash, with {} in it?", count(all.len())),
                 "That is deleted for good, and cannot be put back.".into(),
             ],
             vec![cancel, ("Empty", Choice::Yes, Role::Error)],

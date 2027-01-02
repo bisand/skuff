@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{Trashed, outside};
+use crate::folder::Entry;
 
 /// Moves `path` to the recycle bin of the drive it is on.
 pub fn put(path: &Path) -> io::Result<Trashed> {
@@ -52,7 +53,7 @@ fn put_away(path: &Path) -> io::Result<Trashed> {
 
 /// Nothing here goes to the trash as a place, so none of these is asked for it:
 /// see [`super::PLACE`].
-pub fn list() -> io::Result<Vec<crate::folder::Entry>> {
+pub fn list() -> io::Result<(Vec<Entry>, usize)> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
@@ -60,7 +61,19 @@ pub fn origin(_: &Path) -> io::Result<PathBuf> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
+pub fn still(_: &Entry) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub fn unlock(_: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 pub fn is_files(_: &Path) -> bool {
+    false
+}
+
+pub fn is_shown(_: &Path) -> bool {
     false
 }
 

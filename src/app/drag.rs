@@ -15,6 +15,7 @@ use crate::crumbs::Crumbs;
 use crate::folder::{self, name_of};
 use crate::ops::Work;
 use crate::places;
+use crate::trash;
 
 pub enum Hold {
     /// A row is pressed, which is a click until it has moved.
@@ -228,7 +229,8 @@ impl App {
             return None;
         };
         let to = self.folder_at(drag.at, &drag.paths)?;
-        if folder::is_fixed(&to) {
+        // Nor in a folder that was thrown away, to go when the trash is emptied.
+        if folder::is_fixed(&to) || to.ancestors().any(trash::is_files) {
             return None;
         }
         let copy = drag.held.contains(COPY)

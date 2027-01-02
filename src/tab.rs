@@ -28,8 +28,12 @@ enum Move {
 struct Loading {
     dir: PathBuf,
     by: Move,
-    answer: Receiver<io::Result<(PathBuf, Vec<Entry>)>>,
+    answer: Receiver<io::Result<Read>>,
 }
+
+/// The folder that was read, what is in it, and how many disks with more of it
+/// did not answer.
+type Read = (PathBuf, Vec<Entry>, usize);
 
 /// A search on its way.
 struct Search {
@@ -57,8 +61,8 @@ pub struct Tab {
     pub deep: bool,
     /// And then, whether for what is in files, and not for their names.
     pub inside: bool,
-    /// How many folders could not be searched, and whether there is more than
-    /// is shown.
+    /// How many folders could not be searched, or disks were not heard from
+    /// about their trash, and whether there is more than is shown.
     pub unread: usize,
     pub more: bool,
     searching: Option<Search>,
@@ -276,7 +280,7 @@ impl Tab {
     /// going somewhere else leaves the answer unread.
     fn load(&mut self, mut dir: PathBuf, by: Move) {
         // Out of a folder in the trash is the trash, and not where it keeps them.
-        if trash::is_files(&dir) {
+        if trash::is_shown(&dir) {
             dir = trash::PLACE.into();
         }
         let (send, answer) = channel();
@@ -361,7 +365,10 @@ impl Tab {
             return false;
         };
         match answer {
-            Ok((dir, entries)) => self.arrive(dir, by, entries),
+            Ok((dir, entries, silent)) => {
+                self.unread = silent;
+                self.arrive(dir, by, entries);
+            }
             // Still where it was: there is nothing to show of the other place.
             Err(e) => {
                 let dir = folder::printable(&dir.to_string_lossy());
@@ -475,15 +482,16 @@ impl Tab {
     /// What is marked, as paths. What is in a folder that is marked as well goes
     /// where that goes.
     pub fn chosen(&self) -> Vec<PathBuf> {
-        let names = || {
-            let entries = self.marked.iter().filter_map(|&row| self.entry(row));
-            entries.map(|entry| Path::new(&entry.name))
-        };
+        let names = || self.marked_entries().map(|entry| Path::new(&entry.name));
         let all: HashSet<&Path> = names().collect();
         names()
             .filter(|name| !name.ancestors().skip(1).any(|above| all.contains(above)))
             .map(|name| self.dir.join(name))
             .collect()
+    }
+
+    pub fn marked_entries(&self) -> impl Iterator<Item = &Entry> {
+        self.marked.iter().filter_map(|&row| self.entry(row))
     }
 
     pub fn entry(&self, row: usize) -> Option<&Entry> {
@@ -497,10 +505,13 @@ impl Tab {
 
 /// Reads `dir`, or, for a folder that was being looked at and has gone, the
 /// nearest one above it that has not.
-fn read(mut dir: PathBuf, by: Move) -> io::Result<(PathBuf, Vec<Entry>)> {
+fn read(mut dir: PathBuf, by: Move) -> io::Result<Read> {
+    if trash::is(&dir) {
+        return trash::list().map(|(entries, silent)| (dir, entries, silent));
+    }
     loop {
         match folder::read(&dir) {
-            Ok(entries) => return Ok((dir, entries)),
+            Ok(entries) => return Ok((dir, entries, 0)),
             Err(e) if by == Move::Again && e.kind() == io::ErrorKind::NotFound => {
                 if !dir.pop() {
                     return Err(e);

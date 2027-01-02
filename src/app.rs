@@ -791,12 +791,15 @@ impl App {
             if tab.unread > 0 {
                 said += &format!(", {} could not be read", tab.unread);
             }
+        } else if tab.unread > 0 {
+            let disks = if tab.unread == 1 { "disk" } else { "disks" };
+            said += &format!(", and {} {disks} did not answer", tab.unread);
         }
         let hidden = tab.entries.iter().filter(|e| e.hidden).count();
         if hidden > 0 && !tab.view.hidden {
             said += &format!(", {hidden} hidden");
         }
-        let marked: Vec<_> = tab.marked.iter().filter_map(|&r| tab.entry(r)).collect();
+        let marked: Vec<_> = tab.marked_entries().collect();
         match marked[..] {
             [] => {}
             // For what was found, the way to it; in the trash, where it was.

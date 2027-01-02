@@ -1401,12 +1401,12 @@ fn what_was_thrown_away_is_found_in_the_trash_and_put_back() {
     // Deleting there is for good, and asked about; so is emptying it.
     hand.key(KeyCode::Delete, NONE);
     assert!(
-        matches!(&hand.app.dialog, Some(d) if matches!(&d.asking, files::Asking::Delete(p) if *p == at))
+        matches!(&hand.app.dialog, Some(d) if matches!(&d.asking, files::Asking::Discard(e) if e.len() == 1 && at[0] == Path::new(&e[0].name)))
     );
     hand.key(KeyCode::Escape, NONE);
     hand.app.run(Command::Empty);
     assert!(
-        matches!(&hand.app.dialog, Some(d) if matches!(&d.asking, files::Asking::Empty(p) if p.contains(&at[0])))
+        matches!(&hand.app.dialog, Some(d) if matches!(&d.asking, files::Asking::Empty(all) if all.iter().any(|e| at[0] == Path::new(&e.name))))
     );
     hand.key(KeyCode::Escape, NONE);
     assert!(!hand.app.is_working() && at[0].exists());
@@ -1416,4 +1416,22 @@ fn what_was_thrown_away_is_found_in_the_trash_and_put_back() {
     assert!(scratch.0.join("note.txt").is_file() && !at[0].exists());
     hand.key(KeyCode::ArrowLeft, Modifiers::ALT);
     assert_eq!(hand.rows(), ["one", "two", "note.txt"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nothing_is_dropped_in_a_folder_that_was_thrown_away() {
+    let scratch = Scratch::new("in-thrown");
+    let at = crate::trash::shown::tests::thrown_away(&scratch.0, "t", "t");
+    let mut hand = Hand::at(&scratch);
+    std::fs::remove_file(&at).unwrap();
+    std::fs::create_dir_all(at.join("below")).unwrap();
+    hand.key(KeyCode::F3, NONE);
+    hand.app.panes[1].tab().go(at);
+    hand.settle();
+    let note = hand.row(0, 2);
+    let below = hand.row(1, 0);
+    assert_eq!(hand.drag(note, below), "note.txt");
+    hand.work();
+    assert!(scratch.0.join("note.txt").is_file());
 }

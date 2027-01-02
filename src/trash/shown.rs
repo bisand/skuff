@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 use std::io::{self, Read as _};
-use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant, SystemTime};
@@ -14,36 +14,36 @@ use std::time::{Duration, Instant, SystemTime};
 use super::{decoded, is_ours, on, own, parts};
 use crate::folder::{self, Entry};
 
-/// Everything in the trash. Each is named by the whole path to it, and shown by
-/// the name it had.
-pub fn list() -> io::Result<Vec<Entry>> {
+/// Everything in the trash, and how many disks did not say in time. Each is
+/// named by the whole path to it, and shown by the name it had.
+pub fn list() -> io::Result<(Vec<Entry>, usize)> {
     let mut all = listed(&own()?)?;
     let (tell, told) = channel();
-    for top in crate::places::mounts() {
+    let mounts = crate::places::mounts();
+    let mut silent = mounts.len();
+    for top in mounts {
         let tell = tell.clone();
         // Each on a thread of its own: a share that has gone away may never
         // answer, and is then left out.
         std::thread::spawn(move || {
-            for trash in on(&top, account()).filter(|trash| is_ours(trash, account())) {
-                let which = std::fs::metadata(&trash).map(|m| (m.dev(), m.ino()));
-                if let (Ok(which), Ok(found)) = (which, listed(&trash)) {
-                    let _ = tell.send((which, found));
-                }
-            }
+            let mine = on(&top, account()).filter(|trash| is_ours(trash, account()));
+            let found = mine.filter_map(|trash| {
+                let which = std::fs::metadata(&trash).ok()?;
+                Some(((which.dev(), which.ino()), listed(&trash).ok()?))
+            });
+            let _ = tell.send(found.collect::<Vec<_>>());
         });
     }
     drop(tell);
     let until = Instant::now() + Duration::from_secs(2);
     // One disk can be mounted in two places.
     let mut seen = HashSet::new();
-    while let Ok((which, found)) =
-        told.recv_timeout(until.saturating_duration_since(Instant::now()))
-    {
-        if seen.insert(which) {
-            all.extend(found);
-        }
+    while let Ok(found) = told.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        silent -= 1;
+        let new = found.into_iter().filter(|(which, _)| seen.insert(*which));
+        all.extend(new.flat_map(|(_, found)| found));
     }
-    Ok(all)
+    Ok((all, silent))
 }
 
 fn account() -> u32 {
@@ -67,6 +67,40 @@ fn listed(trash: &Path) -> io::Result<Vec<Entry>> {
         entries.push(entry);
     }
     Ok(entries)
+}
+
+/// Whether `entry` is still what was listed, for what cannot be undone: another
+/// thing may have its name by now, and on a disk others write to another folder
+/// may have the trash's.
+pub fn still(entry: &Entry) -> io::Result<()> {
+    let at = Path::new(&entry.name);
+    // The account's own may well be a link, and is nobody else's to change.
+    let ours = |trash: &&Path| top(trash).is_none() || is_ours(trash, account());
+    let there = trash_of(at).filter(ours).and_then(parts).is_some();
+    if there && noted(at).unwrap_or_default() == (entry.was.clone(), entry.modified) {
+        return Ok(());
+    }
+    Err(io::Error::other(
+        "it is not what it was when the trash was read",
+    ))
+}
+
+/// Lets what is at `at` in the trash be deleted: that takes leave to write in
+/// each folder in it, whoever may have wanted them kept as they were.
+pub fn unlock(at: &Path) -> io::Result<()> {
+    let mut all = vec![at.to_path_buf()];
+    while let Some(dir) = all.pop() {
+        let meta = std::fs::symlink_metadata(&dir)?;
+        if meta.is_dir() {
+            let mut kept = meta.permissions();
+            kept.set_mode(kept.mode() | 0o700);
+            std::fs::set_permissions(&dir, kept)?;
+            for found in std::fs::read_dir(&dir)? {
+                all.push(found?.path());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Where what is at `at` in the trash was.
@@ -118,7 +152,10 @@ fn on_that_disk(top: &Path, way: &Path) -> Option<PathBuf> {
     }
     let was = top.join(way);
     let mut above = was.parent()?.ancestors();
-    let there = above.find_map(|dir| dir.canonicalize().ok())?;
+    // One that is there and cannot be followed here is not passed over: the
+    // system may still follow it.
+    let there = above.find(|dir| std::fs::symlink_metadata(dir).is_ok())?;
+    let there = there.canonicalize().ok()?;
     there.starts_with(top.canonicalize().ok()?).then_some(was)
 }
 
@@ -140,6 +177,14 @@ fn trash_of(at: &Path) -> Option<&Path> {
     at.parent()
         .filter(|files| is_files(files))
         .and_then(Path::parent)
+}
+
+/// Whether `dir` is where a trash that is listed has its files, and not a copy
+/// of one in some other folder.
+pub fn is_shown(dir: &Path) -> bool {
+    let listed = |top: &Path| crate::places::mounts().iter().any(|mount| mount == top);
+    let trash = dir.parent().filter(|_| is_files(dir));
+    cfg!(target_os = "linux") && trash.is_some_and(|trash| top(trash).is_none_or(listed))
 }
 
 /// Whether `dir` is where one of this account's trashes has its files.
@@ -184,6 +229,14 @@ pub mod tests {
         at
     }
 
+    /// What is at `at`, as it is when the trash is listed.
+    pub fn as_listed(at: &Path) -> Vec<Entry> {
+        let mut all = listed(trash_of(at).unwrap()).unwrap();
+        all.retain(|entry| Path::new(&entry.name) == at);
+        assert_eq!(all.len(), 1);
+        all
+    }
+
     #[test]
     fn what_is_there_has_the_name_and_the_place_it_had() {
         let scratch = Scratch::new("shown");
@@ -210,17 +263,37 @@ pub mod tests {
         let scratch = Scratch::new("shown-off");
         let (disk, home) = (scratch.0.join("one"), scratch.0.join("two"));
         std::os::unix::fs::symlink(&home, disk.join("link")).unwrap();
-        for was in ["/etc/passwd", "../two/a", "deep/../../two/a", "link/a", ""] {
+        // More links than a program is let follow, and it may be that the system
+        // follows them still.
+        for n in 0..41 {
+            let to = if n == 0 {
+                home.clone()
+            } else {
+                disk.join(format!("l{}", n - 1))
+            };
+            std::os::unix::fs::symlink(to, disk.join(format!("l{n}"))).unwrap();
+        }
+        let long =
+            Path::new("l0").join("./".repeat(if cfg!(target_os = "linux") { 1900 } else { 400 }));
+        std::os::unix::fs::symlink(long, disk.join("long")).unwrap();
+        let deep = ["l38/new/a", "l39/new/a", "l40/new/a", "long/new/a"];
+        let plain = ["/etc/passwd", "../two/a", "deep/../../two/a", "link/a", ""];
+        for was in plain.into_iter().chain(deep) {
             let at = thrown_away(&disk, "a", was);
             assert!(origin(&at).is_err(), "{was}");
         }
         let at = thrown_away(&disk, "a", "gone/too/a");
         assert_eq!(origin(&at).unwrap(), disk.join("gone/too/a"));
+        assert!(still(&as_listed(&at)[0]).is_ok());
+        let listed_before = as_listed(&at);
         // Nor pass a folder from elsewhere for what is in its trash.
         let trash = trash_of(&at).unwrap();
         fs::remove_dir_all(trash.join("files")).unwrap();
         std::os::unix::fs::symlink(&home, trash.join("files")).unwrap();
         fs::write(home.join("mine"), "").unwrap();
         assert!(listed(trash).unwrap().is_empty());
+        assert!(still(&listed_before[0]).is_err());
+        // And a copy of one somewhere else is a folder like any other.
+        assert!(is_files(&trash.join("files")) && !is_shown(&trash.join("files")));
     }
 }

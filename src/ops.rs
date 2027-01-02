@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::archive::{self, Index, Kind};
-use crate::folder::{self, printable};
+use crate::folder::{self, Entry, printable};
 use crate::trash::{self, Trashed};
 
 /// Something to do.
@@ -44,9 +44,11 @@ pub enum Work {
     NewFolder(PathBuf),
     Trash(Vec<PathBuf>),
     /// Out of the trash, each to where it was.
-    PutBack(Vec<PathBuf>),
+    PutBack(Vec<Entry>),
     /// For good. There is no undoing it.
     Delete(Vec<PathBuf>),
+    /// The same, of what is in the trash.
+    Discard(Vec<Entry>),
     Undo(Vec<Step>),
 }
 
@@ -109,6 +111,15 @@ pub enum News {
     Done(Report),
 }
 
+/// Deletes what is at `path`, whatever it is; of a link, the link itself.
+fn delete(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
 /// Work being done.
 pub struct Job {
     pub verb: &'static str,
@@ -133,7 +144,7 @@ impl Job {
             Work::NewFolder(_) => "Making a folder",
             Work::Trash(_) => "Moving to the trash",
             Work::PutBack(_) => "Putting back",
-            Work::Delete(_) => "Deleting",
+            Work::Delete(_) | Work::Discard(_) => "Deleting",
             Work::Undo(_) => "Undoing",
         };
         let undoing = matches!(work, Work::Undo(_));
@@ -249,22 +260,34 @@ impl Worker {
                 }
                 Ok(())
             }
-            Work::PutBack(paths) => paths.iter().try_for_each(|path| self.put_back(path)),
+            Work::PutBack(all) => all.iter().try_for_each(|entry| self.put_back(entry)),
             Work::Delete(paths) => {
                 for path in paths {
                     self.go_on()?;
                     self.name(&path);
-                    // The link itself, where it is one.
-                    let gone = fs::symlink_metadata(&path).and_then(|meta| {
-                        if meta.is_dir() {
-                            fs::remove_dir_all(&path)
-                        } else {
-                            fs::remove_file(&path)
-                        }
+                    if let Err(e) = delete(&path) {
+                        self.problem(&path, &e);
+                    }
+                }
+                Ok(())
+            }
+            Work::Discard(all) => {
+                for entry in all {
+                    let path = Path::new(&entry.name);
+                    self.go_on()?;
+                    self.name(path);
+                    let gone = trash::still(&entry).and_then(|()| {
+                        delete(path).or_else(|e| {
+                            if e.kind() != io::ErrorKind::PermissionDenied {
+                                return Err(e);
+                            }
+                            trash::unlock(path)?;
+                            delete(path)
+                        })
                     });
                     match gone {
-                        Ok(()) => trash::forget(&path),
-                        Err(e) => self.problem(&path, &e),
+                        Ok(()) => trash::forget(path),
+                        Err(e) => self.problem(path, &e),
                     }
                 }
                 Ok(())
@@ -389,10 +412,12 @@ impl Worker {
 
     /// Moves what is at `at` in the trash to where it was. A name that is taken
     /// since is asked about.
-    fn put_back(&mut self, at: &Path) -> Result<(), Stop> {
+    fn put_back(&mut self, entry: &Entry) -> Result<(), Stop> {
+        let at = Path::new(&entry.name);
         self.go_on()?;
         self.name(at);
-        let to = trash::origin(at).and_then(|to| {
+        let to = trash::still(entry).and_then(|()| {
+            let to = trash::origin(at)?;
             fs::create_dir_all(to.parent().unwrap_or(&to))?;
             Ok(to)
         });
@@ -558,7 +583,9 @@ impl Worker {
         }
         for (i, path) in from.iter().enumerate() {
             self.go_on()?;
-            let Some(name) = path.file_name() else {
+            // Out of the trash it has the name it had, and not the one it got.
+            let was = trash::origin(path).ok();
+            let Some(name) = was.as_deref().unwrap_or(path).file_name() else {
                 self.problem(path, &io::Error::other("it cannot be copied or moved"));
                 continue;
             };
