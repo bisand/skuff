@@ -1432,6 +1432,18 @@ fn nothing_is_dropped_in_a_folder_that_was_thrown_away() {
     let note = hand.row(0, 2);
     let below = hand.row(1, 0);
     assert_eq!(hand.drag(note, below), "note.txt");
+    hand.key(KeyCode::Escape, NONE);
+    // Nor pasted, or moved there from the other pane.
+    hand.click(note);
+    hand.left(ElementState::Up, note, NONE);
+    hand.app.run(Command::Cut);
+    hand.app.run(Command::MoveOver);
+    hand.click(below);
+    hand.left(ElementState::Up, below, NONE);
+    hand.app.run(Command::Paste);
+    assert!(hand.status().starts_with("This folder is in the trash"));
+    hand.app.run(Command::NewFolder);
+    assert!(hand.app.dialog.is_none());
     hand.work();
     assert!(scratch.0.join("note.txt").is_file());
 }

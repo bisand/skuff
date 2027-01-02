@@ -276,6 +276,11 @@ impl App {
             self.notice = Some((Role::BaseContent, said.into()));
             return;
         }
+        if matches!(command, Command::Paste | Command::NewFolder) && trash::holds(&dir) {
+            let said = "This folder is in the trash. Put it back first";
+            self.notice = Some((Role::BaseContent, said.into()));
+            return;
+        }
         let needs_some = !matches!(
             command,
             Command::Paste | Command::NewFolder | Command::Undo | Command::Empty
@@ -302,7 +307,7 @@ impl App {
                 let Some(to) = other else {
                     return;
                 };
-                if folder::is_fixed(&to) {
+                if folder::is_fixed(&to) || trash::holds(&to) {
                     let said = "Nothing can be put there";
                     self.notice = Some((Role::BaseContent, said.into()));
                     return;

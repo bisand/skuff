@@ -230,7 +230,7 @@ impl App {
         };
         let to = self.folder_at(drag.at, &drag.paths)?;
         // Nor in a folder that was thrown away, to go when the trash is emptied.
-        if folder::is_fixed(&to) || to.ancestors().any(trash::is_files) {
+        if folder::is_fixed(&to) || trash::holds(&to) {
             return None;
         }
         let copy = drag.held.contains(COPY)

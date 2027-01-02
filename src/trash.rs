@@ -27,6 +27,11 @@ pub fn is(dir: &Path) -> bool {
     dir == Path::new(PLACE)
 }
 
+/// Whether `dir` is in a trash: what is put there goes when that is emptied.
+pub fn holds(dir: &Path) -> bool {
+    dir.ancestors().any(is_files)
+}
+
 /// One thing that is in the trash.
 #[derive(Clone, Debug)]
 pub struct Trashed {
