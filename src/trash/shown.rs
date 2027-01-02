@@ -152,9 +152,10 @@ fn on_that_disk(top: &Path, way: &Path) -> Option<PathBuf> {
     }
     let was = top.join(way);
     let mut above = was.parent()?.ancestors();
-    // One that is there and cannot be followed here is not passed over: the
-    // system may still follow it.
-    let there = above.find(|dir| std::fs::symlink_metadata(dir).is_ok())?;
+    // Only what is not there is passed over, and not what cannot be read or
+    // followed here: the system may still follow it.
+    let gone = |e: io::Error| e.kind() == io::ErrorKind::NotFound;
+    let there = above.find(|dir| !std::fs::symlink_metadata(dir).is_err_and(gone))?;
     let there = there.canonicalize().ok()?;
     there.starts_with(top.canonicalize().ok()?).then_some(was)
 }
